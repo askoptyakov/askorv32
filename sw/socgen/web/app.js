@@ -71,11 +71,9 @@ const TYPES = {
     about: 'Контроллер внешней SPI-флеш: загрузка программы в IMEM/DMEM после сброса (образ записывает openFPGALoader), обмен с флеш из программы - хранение параметров. По умолчанию - выводы MSPI (флеш конфигурации ПЛИС): Tang Nano 9K - 59..62, Tang Primer 20K - L10, M9, R10, P10.',
     defaults: () => ({ sck: null, cs: null, mosi: null, miso: null, sizeMB: 4, div: 1, fpgaConfig: false, bootAddr: '0x100000' }),
     cfgPins: { sck: 'MCLK', cs: 'MCS_N', mosi: 'MO', miso: 'MI' } },
-  sifu: { title: 'SIFU', ru: 'СИФУ выпрямителя', cat: 'custom', slot: 0x16, irq: true,
-    about: 'СИФУ трёхфазного мостового тиристорного выпрямителя: синхронизация от платы NSB (6 оптронов на линейных напряжениях), пила на каждую пару фаз, угол управления ALPHA от точки естественной коммутации, сдвоенные импульсы на тиристоры VS1..VS6, измерение частоты сети, имитатор сети для проверки без силовой части.',
-    defaults: () => ({ ab: null, ba: null, bc: null, cb: null, ca: null, ac: null,
-                       vs1: null, vs2: null, vs3: null, vs4: null, vs5: null, vs6: null,
-                       grid: null, sawHz: 500000, delayTicks: 400, pulseTicks: 150, sim: true, irq: 'plic' }) },
+  sifu: { title: 'SIFU', ru: 'Импульсно-фазовое управление', cat: 'custom', slot: 0x16, irq: false,
+    about: 'Входы синхронизации NSB, выходы VS1–VS6.',
+    defaults: () => ({}) },
   adc: { title: 'ADC', ru: 'АЦП (платы U, I)', cat: 'custom', slot: 0x17, irq: true,
     about: 'Блок АЦП: каналы - платы измерения на АЦП ADC121S051 (ADC_V - напряжение, ADC_C - ток), у каждого свои выводы CS, SCLK, SDO (и вход компаратора) и свой пересчёт кода. Общие: такт АЦП (свой rPLL 96 МГц - SCLK 8 МГц), SCLK, среднее 2^N, среднее за окно; регистры канала i - со смещения i · 0x40, в Си - указатели <блок>_<канал> (ADC_V, ADC_C).',
     defaults: () => ({ cs0: null, sclk0: null, sdo0: null, cmp0: null, cs1: null, sclk1: null, sdo1: null, cmp1: null,
@@ -97,13 +95,6 @@ const ADC121_BOARDS = {
   raw:   { title: 'без пересчёта (код)', unit: 'код', scale: 1000000, offset: { dc: 0, ac: 0 } },
 };
 const ADC121_SCLK_MIN = 3.2e6, ADC121_SCLK_MAX = 8e6, ADC121_DELAY_NS = 80;
-//СИФУ: входы платы синхронизации NSB и выходы на тиристоры (как SIFU_SYNC, SIFU_GATES в socgen.py)
-const SIFU_SYNC = ['ab', 'ba', 'bc', 'cb', 'ca', 'ac'];
-const SIFU_GATES = ['vs1', 'vs2', 'vs3', 'vs4', 'vs5', 'vs6'];
-const SIFU_SAW_MAX = 4095;
-const SIFU_GENERATORS = [['legacy', 'Штатный RTL'], ['SIFU_MATLAB', 'SIFU_MATLAB']];
-const sifuGenerator = inst => inst.generator === 'SIFU_MATLAB' ? 'SIFU_MATLAB' : 'legacy';
-const sifuGeneratorLabel = inst => SIFU_GENERATORS.find(([id]) => id === sifuGenerator(inst))[1];
 const UART_BAUDS = [1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600];
 const UART_PARITY = { none: 'нет', even: 'чётность (even)', odd: 'нечётность (odd)' };
 const FIFO_DEPTHS = [8, 16, 32];
@@ -190,6 +181,10 @@ function normalize(m) {
   m.periph = m.periph.filter(i => TYPES[i.type]).map(i => {
     const full = Object.assign(TYPES[i.type].defaults(), { base: 'auto' }, i);
     const o = { type: full.type, name: full.name, base: full.base };
+    if (o.type === 'sifu') {
+      for (const { key } of instSignals(full)) if (key in full) o[key] = full[key];
+      return o;
+    }
     for (const k of Object.keys(full)) if (!(k in o)) o[k] = full[k];
     if (o.type === 'spiflash') delete o.boot;   //Загрузка программы теперь следует из fpgaConfig (режим MSPI)
     return o;
@@ -215,15 +210,18 @@ function instSignals(inst) {
                            { key: 'stb', label: 'STB', dir: 'output' }];
     case 'stim': return inst.out != null ? [{ key: 'out', label: 'PWM', dir: 'output' }] : [];
     case 'uart': return [{ key: 'tx', label: 'TX', dir: 'output' }, { key: 'rx', label: 'RX', dir: 'input' }];
+    case 'sifu': {
+      const inputs = ['ab', 'ba', 'bc', 'cb', 'ca', 'ac'], outputs = ['vs1', 'vs2', 'vs3', 'vs4', 'vs5', 'vs6'];
+      if (![...inputs, ...outputs].some(key => inst[key] != null)) return [];
+      return [...inputs.map(key => ({ key, label: key.toUpperCase(), dir: 'input' })),
+              ...outputs.map(key => ({ key, label: key.toUpperCase(), dir: 'output' }))];
+    }
     case 'spiflash': return [{ key: 'sck', label: 'SCK', dir: 'output' }, { key: 'cs', label: 'CS#', dir: 'output' },
                              { key: 'mosi', label: 'MOSI', dir: 'output' }, { key: 'miso', label: 'MISO', dir: 'input' }];
     case 'adc': return adcChannels(inst).flatMap((c, i) => [
                       { key: 'cs' + i, label: c.name + ' CS', dir: 'output' }, { key: 'sclk' + i, label: c.name + ' SCLK', dir: 'output' },
                       { key: 'sdo' + i, label: c.name + ' SDO', dir: 'input' },
                       ...(inst['cmp' + i] != null ? [{ key: 'cmp' + i, label: c.name + ' CMP', dir: 'input' }] : [])]);
-    case 'sifu': return [...SIFU_SYNC.map(k => ({ key: k, label: k.toUpperCase(), dir: 'input' })),
-                         ...SIFU_GATES.map(k => ({ key: k, label: k.toUpperCase(), dir: 'output' })),
-                         ...(inst.grid != null ? [{ key: 'grid', label: 'GRID', dir: 'output' }] : [])];
   }
   return [];
 }
@@ -344,16 +342,6 @@ function adc121Info(m, a) {
   const board = ADC121_BOARDS[a.board] || ADC121_BOARDS.raw, avgsh = Number(a.avgShift);
   return { f, own: !!ac, ac, div, sclk: real, rate, budget, css, quiet, avgsh, avgRate: rate / Math.pow(2, avgsh), board,
            scale: Number(a.scaleUv), offset: Number(a.offset) };
-}
-//СИФУ: делитель тика ГПН, частота пилы, тиков на полупериод 50 Гц, наибольший угол (как sifu_info в socgen.py)
-function sifuInfo(m, s) {
-  const f = sysclkHz(m), saw = Number(s.sawHz);
-  const div = saw > 0 ? Math.max(0, Math.round(f / saw) - 1) : -1, real = div >= 0 ? f / (div + 1) : 0;
-  const delay = Number(s.delayTicks), pulse = Number(s.pulseTicks);
-  const half = real / 100, alphaMax = SIFU_SAW_MAX - 1 - delay - pulse;
-  const deg = ticks => half ? ticks * 180 / half : 0;
-  return { div, saw: real, half, delay, pulse, alphaMax, alphaMaxDeg: deg(alphaMax),
-           pulseUs: real ? pulse / real * 1e6 : 0, pulseDeg: deg(pulse), delayDeg: deg(delay) };
 }
 //Прерывания: по умолчанию - источники PLIC 1, 2, ... в порядке списка; irq = 'local' - LI0, LI1...
 function irqMap(m) {
@@ -615,16 +603,6 @@ function validate(m) {
         if (ai.budget < ADC121_DELAY_NS)
           out.push({ lvl: 'err', text: `${inst.name}: при SCLK ${(ai.sclk / 1e6).toFixed(2)} МГц на задержку DOUT остаётся ${Math.round(ai.budget)} нс (нужно не меньше ${ADC121_DELAY_NS}) - уменьшите частоту SCLK`, inst: inst.name });
       }
-    }
-    if (inst.type === 'sifu' && !pll.errs.length) {
-      const si = sifuInfo(m, inst);
-      if (!(si.div >= 0 && si.div <= 0xFFFF)) out.push({ lvl: 'err', text: `${inst.name}: частоту пилы ${inst.sawHz} Гц при частоте ${sysclkHz(m)} Гц не получить (DIV 0..65535)`, inst: inst.name });
-      if (!(si.delay >= 0 && si.delay <= SIFU_SAW_MAX && si.pulse >= 0 && si.pulse <= SIFU_SAW_MAX))
-        out.push({ lvl: 'err', text: `${inst.name}: сдвиг DELAY и длительность импульса - 0..4095 тиков`, inst: inst.name });
-      else if (si.alphaMax < 0) out.push({ lvl: 'err', text: `${inst.name}: DELAY + длительность импульса больше пилы (4094 тика) - импульсов не будет`, inst: inst.name });
-      else if (si.half && si.alphaMaxDeg < 120)
-        out.push({ lvl: 'warn', text: `${inst.name}: угол управления - только до ${si.alphaMaxDeg.toFixed(1)} эл. град. (нужно 120): уменьшите частоту пилы, DELAY или длительность импульса`, inst: inst.name });
-      if (si.half >= 8192) out.push({ lvl: 'err', text: `${inst.name}: полупериод 50 Гц - ${Math.round(si.half)} тиков, больше 8191: модуль будет считать, что синхронизации нет - уменьшите частоту пилы`, inst: inst.name });
     }
     if (inst.type === 'uart' && !pll.errs.length) {
       const u = uartDiv(m, inst);
@@ -1030,7 +1008,6 @@ function instRows(inst) {
   const rows = instSignals(inst).map(g => ({ kind: 'sig', key: g.key, label: g.label, pin: instPin(inst, g.key) }));
   if (inst.type === 'gpio' && inst.lines.length < 32) rows.push({ kind: 'add', key: 'newline', label: 'добавить линию' });
   if (inst.type === 'stim' && inst.out == null) rows.push({ kind: 'add', key: 'out', label: 'вывести ШИМ' });
-  if (inst.type === 'sifu' && inst.grid == null) rows.push({ kind: 'add', key: 'grid', label: 'вывести «сеть есть»' });
   if (inst.type === 'adc') adcChannels(inst).forEach((c, i) => { if (inst['cmp' + i] == null) rows.push({ kind: 'add', key: 'cmp' + i, label: c.name + ': вход компаратора' }); });
   return rows;
 }
@@ -1039,7 +1016,7 @@ function drawPeriph(svg, p, irqs, badPins, bad) {
   const { inst, rows, box } = p;
   const g = blockBox(svg, box, inst.name, instColor(inst), isSel({ kind: 'inst', name: inst.name }), bad,
                      () => select({ kind: 'inst', name: inst.name }), inst.name);
-  el('text', { class: 'blk-ru', x: box.x + 9, y: box.y + 38 }, g, inst.type === 'sifu' ? sifuGeneratorLabel(inst) : TYPES[inst.type].ru);
+  el('text', { class: 'blk-ru', x: box.x + 9, y: box.y + 38 }, g, TYPES[inst.type].ru);
   if (irqs[inst.name]) el('text', { class: 'blk-irq', x: box.x + box.w - 9, y: box.y + 38, 'text-anchor': 'end' }, g, 'IRQ ' + irqText(irqs[inst.name]));
   if (inst.type === 'spiflash' && inst.fpgaConfig) el('text', { class: 'blk-irq', x: box.x + box.w - 9, y: box.y + 38, 'text-anchor': 'end' }, g, 'BOOT');
   const y0 = box.y + 44;
@@ -1540,20 +1517,6 @@ function instForm(inst, v) {
     });
     if (chs.length < ADC_MAX_CH) h += `<div class="full"><button type="button" data-act="addch">+ Канал (плата измерения)</button></div>`;
   }
-  if (inst.type === 'sifu') {
-    const si = sifuInfo(model, inst), pe = pllOf(model).errs.length;
-    const bad = si.alphaMax < 0 || si.alphaMaxDeg < 120 || si.half >= 8192;
-    if (model.board.id === 'tangnano9k')
-      h += `<label>Генератор импульсов</label><select name="sifuGenerator">${opts(SIFU_GENERATORS, sifuGenerator(inst))}</select>`;
-    h += `<label>Частота пилы, кГц</label><div><input type="number" name="sawKHz" min="50" max="2000" step="any" value="${inst.sawHz / 1000}" style="width:90px"></div>
-      <label>Сдвиг DELAY, тиков</label><input type="number" name="delayTicks" min="0" max="4095" value="${inst.delayTicks}" style="width:90px"
-        title="DELAY_RC_COMPENSATION: при ALPHA = 0 импульс - в точке естественной коммутации (на стенде - 400 при 500 кГц)">
-      <label>Импульс, тиков</label><input type="number" name="pulseTicks" min="1" max="4095" value="${inst.pulseTicks}" style="width:90px">
-      <label>Имитатор сети</label><select name="sim" title="Сигналы оптронов NSB внутри блока (CR.SIM) - проверка без силовой части, около 130 ячеек">${opts([['1', 'есть'], ['0', 'нет']], inst.sim === false ? '0' : '1')}</select>
-      <div class="full readout">${pe ? '<span class="bad">нет частоты rPLL</span>' :
-        `DIV = <b>${si.div}</b> · тик <b>${fmt(si.saw / 1000)} кГц</b> · полупериод 50 Гц - <b>${Math.round(si.half)}</b> тиков<br>
-         DELAY ${fmt(si.delayDeg)}°, импульс ${fmt(si.pulseUs)} мкс (${fmt(si.pulseDeg)}°) · угол до <b class="${bad ? 'bad' : 'good'}">${fmt(si.alphaMaxDeg)}°</b> (ALPHA ≤ ${si.alphaMax})`}</div>`;
-  }
   if (inst.type === 'uart') {
     const u = uartDiv(model, inst), pe = pllOf(model).errs.length;
     const bad = u.div < 7 || u.div > 0xFFFF || u.err > 2;
@@ -1565,8 +1528,9 @@ function instForm(inst, v) {
       <div class="full readout">${pe ? '<span class="bad">нет частоты rPLL</span>' :
         `DIV = <b>${u.div}</b> · фактически <b class="${bad ? 'bad' : 'good'}">${Math.round(u.real)} бит/с</b> (ошибка ${u.err.toFixed(2)} %)`}</div>`;
   }
-  h += `</div><h3 class="pane-sub">Выводы</h3>`;
+  h += '</div>';
   const rows = instSignals(inst).map(g => ({ key: g.key, label: g.label }));
+  if (inst.type !== 'sifu' || rows.length) h += '<h3 class="pane-sub">Выводы</h3>';
   if (inst.type === 'gpio') {
     h += pinRowsHtml(inst, rows, true) +
       `<button type="button" data-act="addline"${inst.lines.length >= 32 ? ' disabled' : ''}>+ Добавить линию</button>
@@ -1576,10 +1540,6 @@ function instForm(inst, v) {
     h += inst.out == null
       ? `<button type="button" data-act="addout">+ Вывести ШИМ на вывод</button><p class="note">Без вывода таймер работает только на прерывание.</p>`
       : pinRowsHtml(inst, rows, false) + `<button type="button" data-act="delout">Не выводить ШИМ</button>`;
-  } else if (inst.type === 'sifu') {
-    h += pinRowsHtml(inst, rows, false) + (inst.grid == null
-      ? `<button type="button" data-act="addgrid">+ Вывести «сеть есть» (GRID)</button>`
-      : `<button type="button" data-act="delgrid">Не выводить «сеть есть»</button>`);
   } else {
     h += pinRowsHtml(inst, rows, false);
   }
@@ -1594,10 +1554,6 @@ function instForm(inst, v) {
     и INA181A3, ноль - код 2048 при опоре 1,65 В; вход CMP - выход компаратора защиты U2, LM311, низкий уровень - перегрузка).
     Пересчёт: величина = (код - смещение) · масштаб; плата стенда ADC_V - 222181 мкВ/код, ADC_C - 45662 мкА/код, ноль 2049,3.
     В Си: ${esc(inst.name)}_&lt;канал&gt; - указатель на регистры канала (ADC121_TypeDef), ${esc(inst.name)}_&lt;канал&gt;_SCALE_U, _OFFSET_M, ADC121_CAL(${esc(inst.name)}_&lt;канал&gt;).</p>`;
-  if (inst.type === 'sifu') h += `<p class="note">Входы AB…AC - выходы платы синхронизации NSB (OUT_AB…OUT_AC, 0 - оптрон открыт). Высокий уровень NSB -
-    около 1,8 В (делитель 47k/27k от 5 В): на Tang Nano 9K - банк 3 (1,8 В, выводы 79–86), для банков 3,3 В нужен другой делитель NSB.
-    Выходы VS1…VS6 - на драйверы тиристоров в порядке включения: VS1, VS3, VS5 - катодная группа фаз A, B, C; VS4, VS6, VS2 - анодная.
-    Частота пилы, DELAY и импульс - значения после сброса (${esc(inst.name)}_DIV_DEFAULT... в soc.h), прошивка меняет их регистрами.</p>`;
   if (inst.type === 'spiflash') h += `<p class="note">Конфигурация и программа хранятся одним из способов. <b>SRAM</b> («riscv FPGA SRAM»)
     ${DEV.embeddedFlash ? 'и <b>встроенная flash</b> («riscv FPGA Flash», MODE1 = MODE0 = 0) - программа в битовом потоке' :
       `- битовый поток и программа (у ${esc(DEV.series)} встроенной flash нет)`}, флеш - только для данных программы.
@@ -1627,10 +1583,9 @@ function wireInstForm(box, inst) {
   });
   q('base').addEventListener('change', e => { inst.base = e.target.value.trim().replace(/_/g, ''); changed(); });
   for (const k of ['irq', 'parity']) if (q(k)) q(k).addEventListener('change', e => { inst[k] = e.target.value; changed(); });
-  for (const k of ['width', 'stop', 'fifo', 'baud', 'sizeMB', 'div', 'delayTicks', 'pulseTicks']) if (q(k)) q(k).addEventListener('change', e => { inst[k] = Number(e.target.value); changed(); });
+  for (const k of ['width', 'stop', 'fifo', 'baud', 'sizeMB', 'div']) if (q(k)) q(k).addEventListener('change', e => { inst[k] = Number(e.target.value); changed(); });
   if (q('sclkMHz')) q('sclkMHz').addEventListener('change', e => { inst.sclkHz = Math.round(Number(e.target.value) * 1e6); changed(); });
   for (const k of ['avgShift', 'css', 'quiet', 'clkMHz']) if (q(k)) q(k).addEventListener('change', e => { inst[k] = Number(e.target.value); changed(); });
-  if (q('sim')) q('sim').addEventListener('change', e => { inst.sim = e.target.value === '1'; changed(); });
   if (q('wavg')) q('wavg').addEventListener('change', e => { inst.wavg = e.target.value === '1'; changed(); });
   if (inst.type === 'adc') {
     const ch = el => adcChannels(inst)[Number(el.dataset.ch)];
@@ -1668,12 +1623,6 @@ function wireInstForm(box, inst) {
     }));
     box.querySelectorAll('[data-act=delcmp]').forEach(b => b.addEventListener('click', () => { inst['cmp' + b.dataset.ch] = null; changed(); }));
   }
-  if (q('sifuGenerator')) q('sifuGenerator').addEventListener('change', e => {
-    if (e.target.value === 'SIFU_MATLAB') inst.generator = e.target.value;
-    else delete inst.generator;
-    changed();
-  });
-  if (q('sawKHz')) q('sawKHz').addEventListener('change', e => { inst.sawHz = Math.round(Number(e.target.value) * 1000); changed(); });
   if (q('fpgaConfig')) q('fpgaConfig').addEventListener('change', e => {
     inst.fpgaConfig = e.target.value === '1';
     //Битовый поток с адреса 0: образ программы сдвигается выше него (1 МБайт), если стоял ниже
@@ -1699,8 +1648,6 @@ function wireInstForm(box, inst) {
                                    dir: 'inout', def: defNet(inst, 'line' + inst.lines.length) }));
   act('addout', () => pinPicker({ id: `${inst.name}.out`, inst, key: 'out', name: `${inst.name} PWM`, dir: 'output', def: defNet(inst, 'out') }));
   act('delout', () => { inst.out = null; changed(); });
-  act('addgrid', () => pinPicker({ id: `${inst.name}.grid`, inst, key: 'grid', name: `${inst.name} GRID`, dir: 'output', def: defNet(inst, 'grid') }));
-  act('delgrid', () => { inst.grid = null; changed(); });
   act('readme', () => openLibrary(inst.type));
   act('remove', () => {
     if (!confirm(`Удалить блок ${inst.name}? Его выводы освободятся, имена цепей останутся подписями.`)) return;

@@ -44,26 +44,9 @@
     {
       "type": "sifu",
       "name": "SIFU",
-      "generator": "SIFU_MATLAB",
       "base": "auto",
-      "ab": 10,
-      "ba": 16,
-      "bc": 14,
-      "cb": 13,
-      "ca": 15,
-      "ac": 11,
-      "vs1": 69,
-      "vs2": 29,
-      "vs3": 57,
-      "vs4": 68,
-      "vs5": 30,
-      "vs6": 56,
-      "grid": 51,
-      "sawHz": 500000,
-      "delayTicks": 400,
-      "pulseTicks": 150,
-      "sim": true,
-      "irq": "plic"
+      "ab": 10, "ba": 16, "bc": 14, "cb": 13, "ca": 15, "ac": 11,
+      "vs1": 69, "vs2": 29, "vs3": 57, "vs4": 68, "vs5": 30, "vs6": 56
     },
     {
       "type": "adc",
@@ -110,7 +93,6 @@
     "36": { "net": "DI3" },
     "39": { "net": "RO3" },
     "48": { "net": "ADC_C_CS" },
-    "51": { "net": "GRID" },
     "52": { "net": "CLOCK" },
     "56": { "net": "VS6" },
     "57": { "net": "VS3" },
@@ -127,5 +109,5 @@
     "79": { "net": "ADC_V_CMP" },
     "82": { "net": "ADC_C_CMP" }
   },
-  "build": { "toolchain": "gowin", "placeOption": "1", "loadingRate": "25.000" }
+  "build": { "toolchain": "gowin", "placeOption": "0", "loadingRate": "25.000" }
 }

@@ -5,6 +5,7 @@
 README.md. Тест собирается из всех .sv-файлов папки устройства (и её подпапки sim/ - модели), шаблона hw/src/periph/periph_regs.sv
 и общей части hw/src/periph/periph_tb.svh (ведущий шины, проверки) и печатает одну строку
 "RESULT PASS|FAIL <устройство> ...".
+Тест СИФУ также использует clock.sv, filters.sv и исходники из подпапок standard/ и matlab/.
 
 Запуск:
     py hw/sim/run_periph_tests.py            # все устройства
@@ -36,28 +37,31 @@ def run_device(name, d, vcd):
     tbs = sorted(d.glob("tb_*.sv"))
     #Модели для тестов (например, микросхема флеш) - в подпапке sim/ устройства, в проект ПЛИС не входят
     srcs = [f for f in sorted(d.glob("*.sv")) if not f.name.startswith("tb_")] + sorted((d / "sim").glob("*.sv"))
+    if name == "sifu":
+        srcs += [HW_DIR / "src" / "clock.sv", HW_DIR / "src" / "filters.sv",
+                 d / "standard" / "sifu_standard.sv", *sorted((d / "matlab").glob("*.sv"))]
     BUILD_DIR.mkdir(exist_ok=True)
     results = []
     for tb in tbs:
-        top = tb.stem
-        vvp = BUILD_DIR / f"periph_{top}.vvp"
-        r = subprocess.run([need("iverilog"), "-g2012", "-o", str(vvp), "-s", top, f"-I{PERIPH_DIR}",
+        label = tb.stem
+        vvp = BUILD_DIR / f"periph_{label}.vvp"
+        r = subprocess.run([need("iverilog"), "-g2012", "-o", str(vvp), "-s", tb.stem, f"-I{PERIPH_DIR}",
                             str(tb), *map(str, srcs), *map(str, COMMON)],
                            capture_output=True, text=True, encoding="utf-8", errors="replace")
         errors = [l for l in r.stderr.splitlines() if "constant selects in always_" not in l]
         if r.returncode:
-            results.append((top, "ERROR", "\n".join(errors[-15:])))
+            results.append((label, "ERROR", "\n".join(errors[-15:])))
             continue
         args = [need("vvp"), "-n", str(vvp)]
         if vcd:
-            args.append(f"+vcd={(BUILD_DIR / f'periph_{top}.vcd').as_posix()}")
+            args.append(f"+vcd={(BUILD_DIR / f'periph_{label}.vcd').as_posix()}")
         r = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600)
         fails = [l for l in r.stdout.splitlines() if l.startswith("FAIL ")]
         line = next((l for l in r.stdout.splitlines() if l.startswith("RESULT ")), None)
         if line is None:
-            results.append((top, "ERROR", (r.stdout + r.stderr).strip()[-500:]))
+            results.append((label, "ERROR", (r.stdout + r.stderr).strip()[-500:]))
         else:
-            results.append((top, line.split()[1], "\n".join(fails + [line])))
+            results.append((label, line.split()[1], "\n".join(fails + [line])))
     return results
 
 
@@ -79,14 +83,14 @@ def main():
 
     ok = total = 0
     failed = []
-    print(f"{'Тест':<16}{'Результат':<10}Подробности")
+    print(f"{'Тест':<24}{'Результат':<10}Подробности")
     print("-" * 64)
     for n in names:
         for top, status, text in run_device(n, all_dev[n], a.vcd):
             total += 1
             last = text.splitlines()[-1] if text else ""
             info = " ".join(f for f in last.split()[3:]) if status in ("PASS", "FAIL") else ""
-            print(f"{top:<16}{status:<10}{info}")
+            print(f"{top:<24}{status:<10}{info}")
             if status == "PASS":
                 ok += 1
             else:

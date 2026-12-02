@@ -54,19 +54,6 @@ module top #(
     inout wire          TM1638_DIO,           //вывод T7
     output wire         TM1638_CLK,           //вывод P8
     output wire         TM1638_STB,           //вывод T9
-    //SIFU
-    input wire          NSB_AB,               //вывод B12
-    input wire          NSB_BA,               //вывод P7
-    input wire          NSB_BC,               //вывод B13
-    input wire          NSB_CB,               //вывод R7
-    input wire          NSB_CA,               //вывод B14
-    input wire          NSB_AC,               //вывод D10
-    output wire         VS1,                  //вывод L9
-    output wire         VS2,                  //вывод A11
-    output wire         VS3,                  //вывод N9
-    output wire         VS4,                  //вывод B11
-    output wire         VS5,                  //вывод N6
-    output wire         VS6,                  //вывод D14
     //ADC
     output wire         ADC_V_CS,             //вывод N8
     output wire         ADC_V_SCLK,           //вывод N7
@@ -180,18 +167,14 @@ module top #(
                  .Write(tm1638_Write), .Addr(tm1638_Addr), .WData(tm1638_WriteData), .RData(tm1638_ReadData),
                  .tm_dio(TM1638_DIO), .tm_clk(TM1638_CLK), .tm_stb(TM1638_STB));
 
-    //-5- SIFU: СИФУ трёхфазного мостового выпрямителя, тик ГПН 500 кГц (DIV 89), DELAY 400, импульс 150 тиков
-    //    регистры с 32'h1600_0000; входы - плата синхронизации NSB (0 - оптрон открыт), выходы - тиристоры VS1..VS6; есть имитатор сети
-    logic irq_sifu;
-    sifu_top #(.MEMORY_TYPE(DMEM_TYPE), .DIV_INIT(16'd89), .DELAY_INIT(12'd400), .WIDTH_INIT(12'd150), .SIM_EN(1),
-               .AMAX_INIT(12'd3333), .UEXT_EN(1'b0)) sifu
-                (.clk(clk_per), .rst(rst_per),
-                 .Write(sifu_Write), .Addr(sifu_Addr), .WData(sifu_WriteData), .RData(sifu_ReadData),
-                 .sync_ab(NSB_AB), .sync_ba(NSB_BA), .sync_bc(NSB_BC), .sync_cb(NSB_CB), .sync_ca(NSB_CA), .sync_ac(NSB_AC),
-                 .vs1(VS1), .vs2(VS2), .vs3(VS3), .vs4(VS4), .vs5(VS5), .vs6(VS6),
-                 .grid_o(),
-                 .tick_o(), .run_o(), .u_i(16'd0),   //Угол - регистр ALPHA (регулятор - программа)
-                 .irq(irq_sifu));   //выход «сеть есть» не выведен
+    //-5- SIFU: регистры с 32'h1600_0000
+    sifu_top #(.MEMORY_TYPE(DMEM_TYPE)) sifu
+              (.clk(clk_per), .rst(rst_per),
+               .Write(sifu_Write), .Addr(sifu_Addr), .WData(sifu_WriteData), .RData(sifu_ReadData),
+               .sync_ab(1'b1), .sync_ba(1'b1), .sync_bc(1'b1),
+               .sync_cb(1'b1), .sync_ca(1'b1), .sync_ac(1'b1),
+               .vs1(), .vs2(), .vs3(),
+               .vs4(), .vs5(), .vs6());
 
     //-6- ADC: АЦП ADC121S051, каналов 2 (V - плата ADC_V, C - плата ADC_C), такт clk_adc 96 МГц, SCLK 8 МГц (DIV 5), до 468 тыс. отсчётов/с на канал, среднее по 256
     //    регистры канала i - с 32'h1700_0000 + i * 0x40
@@ -207,8 +190,7 @@ module top #(
 
     //-7- Прерывания периферии: источники PLIC (MEI, векторный режим) и локальные линии LI0..LI15
     //    UART: источник PLIC 1
-    //    SIFU: источник PLIC 2
-    //    ADC: источник PLIC 3
-    assign irq_src   = {1'b0, 1'b0, 1'b0, 1'b0, 1'b0, irq_adc, irq_sifu, irq_uart};   //старший разряд - источник 8, младший - источник 1
+    //    ADC: источник PLIC 2
+    assign irq_src   = {1'b0, 1'b0, 1'b0, 1'b0, 1'b0, 1'b0, irq_adc, irq_uart};   //старший разряд - источник 8, младший - источник 1
     assign irq_local = 16'd0;
 endmodule

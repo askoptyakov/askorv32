@@ -75,3 +75,24 @@ module clk_pll #(parameter FCLKIN = "27",       //Частота кварца, �
         .FBDSEL(6'd0), .IDSEL(6'd0), .ODSEL(6'd0), .PSDA(4'd0), .DUTYDA(4'd0), .FDLY(4'd0)
     );
 endmodule
+
+// Делитель с программируемой длиной полупериода. Частота out = f_clock / (2 * (divisor + 1)).
+module my_divider
+  #(parameter int WIDTH = 16)
+   (input  logic             clock, rst,
+    input  logic [WIDTH-1:0] divisor,
+    output logic             out
+);
+    logic [WIDTH-1:0] count;
+
+    always_ff @(posedge clock)
+        if (rst) begin
+            count <= '0;
+            out   <= 1'b0;
+        end else if (count < divisor) begin
+            count <= count + 1'b1;
+        end else begin
+            count <= '0;
+            out   <= ~out;
+        end
+endmodule

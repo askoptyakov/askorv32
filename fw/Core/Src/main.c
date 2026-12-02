@@ -1,47 +1,38 @@
 /*
  ******************************************************************************
  * @file        main.c
- * @author		Alexander Koptyakov
- * @device		AskoRV32
- * @brief       Управляемый выпрямитель: стабилизация напряжения с ограничением тока (CV/CC),
- *              РЕГУЛЯТОР - ПРОГРАММОЙ (ветка fw_rect). Блоки ПЛИС: SIFU (синхронизация от сети,
- *              импульсы на тиристоры) и ADC (каналы V - плата напряжения ADC_V, C - плата тока
- *              ADC_C). Прямых связей между блоками нет: программа в начале каждой полуволны
- *              (SIFU SR.SYNCF, раз в 60 эл. град.) закрывает окна усреднения обоих каналов, берёт
- *              средние, считает два ПИ-контура и пишет угол в SIFU (ALPHA). Описание -
- *              hw/info/rectifier.md.
- *
- *              Режимы (стенд Tang Nano 9K - дискретные входы; без них - команда терминала m):
- *                DI1 - синхронизация от имитатора сети, угол вручную;
- *                DI2 - синхронизация от сети, угол вручную;
- *                DI3 - синхронизация от сети, регулирование напряжения с ограничением тока.
- *              Ни один DI не включён или включено несколько - импульсов нет. Состояние входов
- *              принимается, если держится 50 мс. При смене режима импульсы снимаются на 40 мс,
- *              регулятор начинает с нуля (угол 120 град.). DI1..DI3 повторяются на RO1..RO3.
- *
- *              Кнопки TM1638 (1 - крайняя левая): 1, 2 - больше / меньше (выбранный параметр;
- *              без выбора - угол в ручных режимах или задание напряжения в DI3); 3 - коэффициенты
- *              регуляторов по кругу («ПU», «ИU», «ПI», «ИI», K * 4096 / 4096); 4 - ограничение тока
- *              («ЗI»); 5 - задание напряжения («ЗU»); 6 - угол; 7 - напряжение («U»), 8 - ток («I»)
- *              обратной связи. Выбранный параметр мигает - его можно менять; через 5 с без нажатий -
- *              ток и напряжение по очереди через 2 с. Ток и напряжение - среднее окон за 0.5 с.
- *              Светодиоды: 1 - сеть, 2 - нет синхронизации, 3 - импульсы (EN), 4 - имитатор,
- *              5 - ограничение тока, 6 - регулирование, 7 - управление с ПК.
- *              Терминал (115200 8-N-1, cp1251; Enter - состояние): u <В>, i <А>, a <град.>,
- *              ku <KP> <KI>, ki <KP> <KI> (K * 4096), d - платы АЦП подробно, m <0..3> - режим (без DI).
- *              Пульт на ПК (плагин Eclipse «Пульт выпрямителя», sw/rectgui): строки «@...» - без эха,
- *              ответы «#...»; управление с ПК (режим, импульсы) - вместо DI, пока ПК на связи; осциллограмма
- *              U и I - кадр 20 мс раз в секунду с запуском по фронту. Протокол - hw/info/rectifier_gui.md.
- *****************************************************************************************
+ * @author      Alexander Koptyakov
+ * @device      AskoRV32
+ * @brief       Пример обмена через UART.
+ ******************************************************************************
  */
 
 #include "main.h"
+#include "sifu.h"
+#include "uart.h"
+
+#if !SIFU_CONNECTED
+int main(void) {
+#if UART_PRESENT
+    UART_InitDefault();
+    UART_PutText("\r\naskoRV32\r\n");
+#endif
+
+    for (;;) {
+#if UART_PRESENT
+        int c = UART_GetChar();
+        if (c >= 0) UART_PutChar((char)c);
+#endif
+    }
+}
+
+#else
+
 #include "core_riscv.h"
 #include "clint.h"
 #include "gpio.h"
 #include "tm1638.h"
 #include "uart.h"
-#include "sifu.h"
 #include "adc121.h"
 
 #if !defined(SIFU) || !defined(ADC_V) || !defined(ADC_C)
@@ -148,8 +139,7 @@ static AdcBoard *const brds[] = { &brd_u, &brd_i };
 
 /* Биты ошибок для пульта ПК (#S err=): текущие и защёлкнутые до команды @X */
 #define E_GRID				(1U << 0)	//Нет сети
-#define E_LOST				(1U << 1)	//Нет синхронизации (сейчас)
-#define E_LOSSF				(1U << 2)	//Была потеря синхронизации (SIFU SR.LOSSF)
+#define E_LOSSF				(1U << 2)	//Авария сети при разрешённых импульсах
 #define E_ADCU				(1U << 3)	//Плата напряжения: ошибки кадра или перезапуск
 #define E_ADCI				(1U << 4)	//Плата тока: ошибки кадра или перезапуск
 #define E_CMPU				(1U << 5)	//Вход CMP платы напряжения
@@ -228,7 +218,7 @@ static void adc_detail(AdcBoard *b) {
 }
 
 /* ---------------------------------------------------------------------------------------------
- * Регулятор CV/CC программой. Шаг - на каждое окно (начало полуволны):
+ * Регулятор CV/CC программой. Шаг - на каждое окно (1/300 с):
  *   регулятор напряжения: e = Uзад - U, выход u - тики угла (угол = AMAX - u);
  *   регулятор тока: e = Iогр - I; его выход - верхний предел регулятора напряжения, выход
  *   регулятора напряжения - предел интегратора регулятора тока.
@@ -273,18 +263,20 @@ static uint32_t reg_step(void) {
 }
 
 /* ---------------------------------------------------------------------------------------------
- * Режимы: источник синхронизации, импульсы, регулятор
+ * Режимы управления импульсами и регулятором
  * --------------------------------------------------------------------------------------------- */
-#define SIM_FREQ100			5000U		//Имитатор сети: 50.00 Гц
-#define SIM_DZ10			20U			//Мёртвая зона имитатора: 2.0 град.
 #define HOLD_MS				40U			//Импульсы сняты после смены режима
 #define DEBOUNCE_MS			50U			//Состояние DI держится столько - принимается
 
-enum { MODE_OFF = 0, MODE_SIM, MODE_GRID, MODE_REG, MODE_MANY };
+enum { MODE_OFF = 0, MODE_SIM = 1, MODE_GRID = 2, MODE_REG = 3, MODE_MANY = 4 };
 static const char *const mode_txt[] = {
-	"импульсы сняты", "DI1: имитатор сети, угол вручную", "DI2: сеть, угол вручную",
-	"DI3: сеть, регулирование напряжения и тока (программа)", "включено несколько DI - импульсы сняты" };
-static uint32_t mode = MODE_OFF, alpha10 = 1200U;		//Режим, угол вручную (десятые доли град.)
+	[MODE_OFF] = "импульсы сняты",
+	[MODE_SIM] = "имитатор сети, угол вручную",
+	[MODE_GRID] = "DI2: сеть, угол вручную",
+	[MODE_REG] = "DI3: сеть, регулирование напряжения и тока (программа)",
+	[MODE_MANY] = "включено несколько DI - импульсы сняты"
+};
+static uint32_t mode = MODE_OFF, alpha10 = SIFU_ALPHA_MAX_DEG10;		//Режим, угол вручную (десятые доли град.)
 static uint32_t pending = 0U;
 static uint32_t cmd_mode __attribute__((unused)) = MODE_OFF;	//Режим командой m (без DI)
 static uint64_t hold_end = 0U;
@@ -316,7 +308,7 @@ static uint32_t mode_local(void) {
 	GPIO_WRITE(RO3, d3);
 	di_bits = d1 | (d2 << 1) | (d3 << 2);
 	uint32_t n = d1 + d2 + d3;
-	uint32_t raw = n == 0U ? MODE_OFF : n > 1U ? MODE_MANY : d1 ? MODE_SIM : d2 ? MODE_GRID : MODE_REG;
+	uint32_t raw = n > 1U ? MODE_MANY : d2 ? MODE_GRID : d3 ? MODE_REG : MODE_OFF;
 	uint64_t now = CORE_GetCycles();
 	if (raw_old == 0xFFU) stable = raw;
 	if (raw != raw_old) { raw_old = raw; since = now; }
@@ -333,59 +325,85 @@ static uint32_t mode_now(void) {
 	return remote ? (pc_on ? pc_mode : MODE_OFF) : local_mode;
 }
 
+static uint32_t mode_drives_pulses(uint32_t m) {
+	return m == MODE_GRID || m == MODE_REG || (m == MODE_SIM && SIFU_GridSimulatorPresent());
+}
+
 static void apply_alpha(void) {
-	if (alpha10 > SIFU_AlphaMaxDeg10()) alpha10 = SIFU_AlphaMaxDeg10();
-	if (mode != MODE_REG) SIFU_SetAlphaDeg10(alpha10);
+	amax = SIFU_Deg10ToTicks(SIFU_ALPHA_MAX_DEG10);
+	if (amax > SIFU_ALPHA_MAX_TICKS) amax = SIFU_ALPHA_MAX_TICKS;
+	if (alpha10 > SIFU_ALPHA_MAX_DEG10) alpha10 = SIFU_ALPHA_MAX_DEG10;
+	if (mode != MODE_REG) SIFU_SetAlpha(SIFU_Deg10ToTicks(alpha10));
 }
 
 static void set_mode(uint32_t m) {
 	SIFU_Disable();
+	SIFU_SelectGridSimulator(m == MODE_SIM);
 	reg_reset();
-	if (m == MODE_SIM) SIFU_SimStart(SIM_FREQ100, SIM_DZ10);
-	else               SIFU_SimStop();
 	mode = m;
-	if (m == MODE_REG) SIFU_SetAlpha(amax);				//Пуск регулятора - с 120 град.
-	else               apply_alpha();
+	apply_alpha();
+	if (m == MODE_REG) SIFU_SetAlpha(amax);				//Пуск регулятора с наибольшего угла
 	hold_end = CORE_GetCycles() + ms_ticks(HOLD_MS);
-	pending = (m == MODE_SIM || m == MODE_GRID || m == MODE_REG);
+	pending = mode_drives_pulses(m);
 	UART_PutText("\r\nРежим: ");
 	UART_PutText(mode_txt[m]);
 	UART_PutText("\r\n");
 }
 
+static uint32_t board_faults(void) {
+	uint32_t u = ADC_V->SR, i = ADC_C->SR;
+	uint32_t e = 0U;
+	if (u & ADC121_SR_ERR) e |= E_ADCU;
+	if (i & ADC121_SR_ERR) e |= E_ADCI;
+	if (u & (ADC121_SR_CMP | ADC121_SR_CMPF)) e |= E_CMPU;
+	if (i & (ADC121_SR_CMP | ADC121_SR_CMPF)) e |= E_CMPI;
+	return e;
+}
+
 static void enable_after_hold(void) {
-	if (!pending || CORE_GetCycles() < hold_end) return;
+	if (!pending || CORE_GetCycles() < hold_end || !SIFU_GridPresent() || SIFU_Fault() || board_faults()) return;
 	pending = 0U;
+	apply_alpha();
+	if (mode == MODE_REG) SIFU_SetAlpha(amax);
 	SIFU_Enable();
+}
+
+static void poll_pulse_faults(void) {
+	if (!SIFU_Enabled()) return;
+	uint32_t e = board_faults();
+	if (!SIFU_GridPresent() || SIFU_Fault()) e |= E_LOSSF;
+	if (e) {
+		SIFU_Disable();
+		err_latch |= e;
+	}
 }
 
 /* Импульсы идут: EN, сеть есть, синхронизация есть */
 static uint32_t running(void) {
-	return (SIFU->CR & SIFU_CR_EN) && SIFU_GridPresent() && !SIFU_SyncLost();
+	return SIFU_Enabled() && SIFU_GridPresent() && !SIFU_Fault();
 }
 
 /* ---------------------------------------------------------------------------------------------
- * Окна усреднения: закрывает программа в начале полуволны (SR.SYNCF); полуволн нет (сеть
- * отключена) - раз в 10 мс, чтобы показания не застывали. Шаг регулятора - в режиме DI3
+ * Окна усреднения закрывает программа каждые 1/300 с. Шаг регулятора — в режиме DI3.
  * --------------------------------------------------------------------------------------------- */
 #define SHOW_AVG_MS			500U		//Показ: среднее окон за 0.5 с
 static uint32_t sum_u = 0U, n_u = 0U, sum_i = 0U, n_i = 0U;
 static uint32_t show_u16 = 0U, show_i16 = 0U;
 
 static void windows(void) {
-	static uint64_t last = 0U, show_next = 0U;
+	static uint64_t window_next = 0U, show_next = 0U;
+	poll_pulse_faults();
 	uint64_t now = CORE_GetCycles();
-	int sync = (SIFU_GetFlags() & SIFU_SR_SYNCF) != 0U;
-	if (!sync && now - last < ms_ticks(10U)) return;
-	if (sync) SIFU_ClearFlags(SIFU_SR_SYNCF);
-	last = now;
+	if (now < window_next) return;
+	window_next += MTIME_HZ / 300U;
+	if (now >= window_next) window_next = now + MTIME_HZ / 300U;
 	ADC121_WindowClose(ADC_V);
 	ADC121_WindowClose(ADC_C);
 	for (uint32_t n = 0; n < 200U && !((ADC_V->SR & ADC_C->SR) & ADC121_SR_WRDY); n++) ;	//Деление - 28 тактов
 	uint32_t new_u = (ADC_V->SR & ADC121_SR_WRDY) != 0U, new_i = (ADC_C->SR & ADC121_SR_WRDY) != 0U;
 	if (new_u) { ADC121_ClearFlags(ADC_V, ADC121_SR_WRDY); u16 = ADC121_GetWMean(ADC_V); sum_u += u16; n_u++; }
 	if (new_i) { ADC121_ClearFlags(ADC_C, ADC121_SR_WRDY); i16 = ADC121_GetWMean(ADC_C); sum_i += i16; n_i++; }
-	if (mode == MODE_REG && sync) {
+	if (mode == MODE_REG) {
 		if (running() && new_u && new_i) { SIFU_SetAlpha(reg_step()); steps++; }
 		else if (!running())             { reg_reset(); SIFU_SetAlpha(amax); }
 		/* Нет среднего тока (плата не отвечает) - шага нет: угол остаётся прежним */
@@ -429,7 +447,7 @@ static void param_text(uint32_t p, char *t) {
 	case P_ILIM: t[0] = 'З'; t[1] = 'I'; t[2] = ' '; fmt_milli(&t[3], i_lim_ma, 3); break;
 	case P_USET: t[0] = 'З'; t[1] = 'U'; t[2] = ' '; fmt_milli(&t[3], u_set_mv, u_set_mv < 100000 ? 2 : 1); break;
 	case P_ALPHA: {
-		uint32_t a10 = (mode == MODE_REG) ? SIFU_TicksToDeg10(SIFU_GetAlpha()) : alpha10;
+		uint32_t a10 = (mode == MODE_REG) ? SIFU_TicksToDeg10(SIFU->ALPHA) : alpha10;
 		int n = 4;
 		t[0] = 'У'; t[1] = 'Г'; t[2] = 'О'; t[3] = 'Л';
 		if (a10 < 1000U) t[n++] = ' ';						//От 100 град. - без пробела: «УГОЛ110.0»
@@ -514,9 +532,8 @@ static void display(void) {
 		else param_text(param, t);
 	}
 	TM1638_WriteText(t);
-	uint32_t sr = SIFU->SR, cr = SIFU->CR;
-	TM1638_WriteLeds(((sr & SIFU_SR_GRID) ? 1U : 0U) | ((sr & SIFU_SR_LOST) ? 2U : 0U) |
-	                 ((cr & SIFU_CR_EN) ? 4U : 0U) | ((cr & SIFU_CR_SIM) ? 8U : 0U) |
+	TM1638_WriteLeds((SIFU_GridPresent() ? 1U : 0U) | ((SIFU_Fault() || (err_latch & E_LOSSF)) ? 2U : 0U) |
+	                 (SIFU_Enabled() ? 4U : 0U) |
 	                 (cc ? 16U : 0U) | (mode == MODE_REG ? 32U : 0U) | (remote ? 64U : 0U));
 }
 
@@ -534,7 +551,7 @@ static void status(void) {
 	UART_PutText(" А (ограничение ");
 	put_milli(i_lim_ma, 3);
 	UART_PutText("), угол ");
-	uint32_t a10 = SIFU_TicksToDeg10(SIFU_GetAlpha());
+	uint32_t a10 = SIFU_TicksToDeg10(SIFU->ALPHA);
 	UART_PutDec((int32_t)(a10 / 10U)); UART_PutChar('.'); UART_PutChar((char)('0' + a10 % 10U));
 	if (mode == MODE_REG) {
 		UART_PutText(!running() ? ", стоп (нет импульсов или синхронизации)" : cc ? ", ОГРАНИЧЕНИЕ ТОКА" : ", стабилизация напряжения");
@@ -546,8 +563,8 @@ static void status(void) {
 	uint32_t f = SIFU_GridFreq100();
 	if (f) { UART_PutDec((int32_t)(f / 100U)); UART_PutChar('.'); UART_PutDec((int32_t)(f % 100U / 10U)); UART_PutDec((int32_t)(f % 10U)); UART_PutText(" Гц"); }
 	else UART_PutText("нет");
-	if (SIFU_SyncLost()) UART_PutText(", НЕТ СИНХРОНИЗАЦИИ");
-	UART_PutText((SIFU->CR & SIFU_CR_EN) ? ", EN 1" : ", EN 0");
+	if (SIFU_Fault() || (err_latch & E_LOSSF)) UART_PutText(", АВАРИЯ СЕТИ");
+	UART_PutText(SIFU_Enabled() ? ", EN 1" : ", EN 0");
 	UART_PutText("\r\n");
 }
 
@@ -560,7 +577,8 @@ static void command(const char *line) {
 	else if (line[0] == 'k' && line[1] == 'i' && parse_two(&line[2], &kp_i, &ki_i)) { }
 	else if (line[0] == 'd' && line[1] == '\0') { adc_detail(&brd_u); adc_detail(&brd_i); }
 #if !STAND_IO
-	else if (line[0] == 'm' && line[1] == ' ' && line[2] >= '0' && line[2] <= '3') cmd_mode = (uint32_t)(line[2] - '0');
+	else if (line[0] == 'm' && line[1] == ' ' && (line[2] == '0' || line[2] == '2' || line[2] == '3'))
+		cmd_mode = (uint32_t)(line[2] - '0');
 #endif
 	else UART_PutText("Не понял: u <В>, i <А>, a <град.>, ku <KP> <KI>, ki <KP> <KI>, d"
 #if !STAND_IO
@@ -652,7 +670,7 @@ static void tx_kv(const char *k, int32_t v) { tx_char(' '); tx_str(k); tx_char('
 static uint32_t errors(void) {
 	uint32_t e = err_latch;
 	if (!SIFU_GridPresent()) e |= E_GRID;
-	if (SIFU_SyncLost()) e |= E_LOST;
+	if (SIFU_Fault()) e |= E_LOSSF;
 	if (ADC121_CmpActive(ADC_V)) e |= E_CMPU;
 	if (ADC121_CmpActive(ADC_C)) e |= E_CMPI;
 	if (!remote && local_mode == MODE_MANY) e |= E_MANY;
@@ -662,12 +680,12 @@ static uint32_t errors(void) {
 static void pc_status(void) {
 	tx_str("#S");
 	tx_kv("m", (int32_t)mode); tx_kv("r", (int32_t)remote); tx_kv("pm", (int32_t)pc_mode); tx_kv("on", (int32_t)pc_on);
-	tx_kv("en", (SIFU->CR & SIFU_CR_EN) != 0U); tx_kv("run", (int32_t)running()); tx_kv("cc", (int32_t)cc);
+	tx_kv("en", SIFU_Enabled() != 0U); tx_kv("run", (int32_t)running()); tx_kv("cc", (int32_t)cc);
 	tx_kv("err", (int32_t)errors()); tx_kv("di", (int32_t)di_bits);
 	tx_kv("u", ADC121_Code16ToMilli(ADC121_CAL(ADC_V), show_u16));
 	tx_kv("i", ADC121_Code16ToMilli(ADC121_CAL(ADC_C), show_i16));
 	tx_kv("us", u_set_mv); tx_kv("il", i_lim_ma);
-	tx_kv("a", (int32_t)alpha10); tx_kv("ae", (int32_t)SIFU_TicksToDeg10(SIFU_GetAlphaEff()));
+	tx_kv("a", (int32_t)alpha10); tx_kv("ae", (int32_t)SIFU_TicksToDeg10(SIFU->ALPHA));
 	tx_kv("kpu", (int32_t)kp_u); tx_kv("kiu", (int32_t)ki_u); tx_kv("kpi", (int32_t)kp_i); tx_kv("kii", (int32_t)ki_i);
 	tx_kv("f", (int32_t)SIFU_GridFreq100()); tx_kv("st", (int32_t)steps_s);
 	tx_kv("ou", (int32_t)pi_u.out); tx_kv("oi", (int32_t)pi_i.out);
@@ -676,8 +694,9 @@ static void pc_status(void) {
 }
 
 static void pc_info(void) {
-	tx_str("#I fw=fw_rect");
-	tx_kv("io", STAND_IO); tx_kv("amax", (int32_t)SIFU_TicksToDeg10(amax));
+	tx_str("#I fw=fw_rect sifu=standard freqsrc=nsb");
+	tx_str(SIFU_GridSimulatorPresent() ? " modes=1,2,3" : " modes=2,3");
+	tx_kv("io", STAND_IO); tx_kv("amax", SIFU_ALPHA_MAX_DEG10);
 	tx_kv("n", SCOPE_N); tx_kv("dt", SCOPE_US); tx_kv("avg", 1 << ADC_AVGSH);
 	tx_kv("vs", ADC_V_SCALE_U); tx_kv("vo", ADC_V_OFFSET_M);
 	tx_kv("cs", ADC_C_SCALE_U); tx_kv("co", ADC_C_OFFSET_M);
@@ -722,7 +741,7 @@ __attribute__((optimize("O2"))) static void scope_capture(void) {
 		n++; run++;
 		if (!sc_cont || (!trig && run >= SCOPE_N)) {
 			rx_poll();
-			windows();											//Шаг регулятора - по началу полуволны
+			windows();
 		}
 		if (trig) { if (--post == 0U) break; continue; }
 		if (n >= limit) break;
@@ -778,7 +797,7 @@ static int pc_nums(const char *s, uint32_t *v, int max) {
 /* @R 1: управление с ПК без удара - текущий местный режим продолжается */
 static void pc_remote(uint32_t on) {
 	if (on && !remote) {
-		pc_on = (mode >= MODE_SIM && mode <= MODE_REG);
+		pc_on = mode_drives_pulses(mode);
 		if (pc_on) pc_mode = mode;
 	}
 	if (!on) pc_on = 0U;
@@ -795,8 +814,19 @@ static void pc_command(const char *s) {
 	case 'S': ok = ok && n == 0; break;
 	case 'I': if (ok && n == 0) { pc_info(); return; } ok = 0; break;
 	case 'R': ok = ok && n == 1 && v[0] <= 1U; if (ok) pc_remote(v[0]); break;
-	case 'M': ok = ok && n == 1 && v[0] >= MODE_SIM && v[0] <= MODE_REG; if (ok) pc_mode = v[0]; break;
-	case 'E': ok = ok && n == 1 && v[0] <= 1U && remote; if (ok) pc_on = v[0]; break;
+	case 'M':
+		ok = n == 1 && mode_drives_pulses(v[0]);
+		if (ok) pc_mode = v[0];
+		else if (n == 1) {
+			if (remote) SIFU_Disable();
+			pc_on = 0U;
+			pc_mode = MODE_OFF;
+		}
+		break;
+	case 'E':
+		ok = ok && n == 1 && v[0] <= 1U && remote && (v[0] == 0U || mode_drives_pulses(pc_mode));
+		if (ok) pc_on = v[0];
+		break;
 	case 'U': ok = ok && n == 1 && v[0] <= 2000000U; if (ok) { u_set_mv = (int32_t)v[0]; } break;
 	case 'L': ok = ok && n == 1 && v[0] <= 1000000U; if (ok) { i_lim_ma = (int32_t)v[0]; } break;
 	case 'A': ok = ok && n == 1 && v[0] <= 1800U; if (ok) { alpha10 = v[0]; apply_alpha(); } break;
@@ -808,21 +838,20 @@ static void pc_command(const char *s) {
 		break;
 	case 'O': ok = ok && n == 1 && v[0] <= 1U; if (ok) { sc_on = v[0]; sc_next = 0U; if (!sc_on) sc_lines = 0U; } break;
 	case 'P': ok = ok && n == 1 && v[0] <= 1U; if (ok) sc_cont = v[0]; break;
-	case 'X': ok = ok && n == 0; if (ok) { err_latch = 0U; SIFU_ClearFlags(SIFU_SR_LOSSF); } break;
+	case 'X': ok = ok && n == 0; if (ok) err_latch = 0U; break;
 	default: ok = 0; break;
 	}
 	if (!ok) { tx_str("#E "); tx_str(s); tx_str("\r\n"); return; }
 	pc_status();
 }
 
-/* Раз за проход: молчание ПК, защёлка потери синхронизации, осциллограмма */
+/* Раз за проход: молчание ПК и осциллограмма */
 static void pc_poll(void) {
 	uint64_t now = CORE_GetCycles();
 	if ((remote || sc_on) && now - pc_last >= ms_ticks(PC_TIMEOUT_MS)) {
 		if (remote) UART_PutText("\r\nПульт ПК молчит 3 с - управление местное\r\n");
 		remote = pc_on = sc_on = sc_lines = 0U;
 	}
-	if (SIFU_GetFlags() & SIFU_SR_LOSSF) { SIFU_ClearFlags(SIFU_SR_LOSSF); err_latch |= E_LOSSF; }
 	if (sc_lines) scope_line();
 	else if (sc_on && now >= sc_next) { sc_next = now + ms_ticks(SCOPE_MS); scope_capture(); }
 }
@@ -840,13 +869,11 @@ int main(void) {
 	SIFU_Init();
 	adc_start();
 	delay_ms(100);
-	amax = SIFU_Deg10ToTicks(1200U);
-	if (amax > SIFU_AlphaMax()) amax = SIFU_AlphaMax();
 	UART_PutText("\r\n== askoRV32: выпрямитель, стабилизация напряжения и ограничение тока ПРОГРАММОЙ (fw_rect) ==\r\n"
 #if STAND_IO
-	             "DI1 - имитатор, угол вручную; DI2 - сеть, угол вручную; DI3 - сеть, регулирование U и I\r\n"
+	             "DI2 - сеть, угол вручную; DI3 - сеть, регулирование U и I\r\n"
 #else
-	             "Режим - командой m: 0 - импульсы сняты, 1 - имитатор и угол, 2 - сеть и угол, 3 - сеть и регулирование\r\n"
+	             "Режим - командой m: 0 - импульсы сняты, 2 - сеть и угол, 3 - сеть и регулирование\r\n"
 #endif
 	             "TM1638: 1/2 - больше/меньше, 3 - коэффициенты, 4 - ограничение тока, 5 - задание U, 6 - угол, 7 - U, 8 - I\r\n"
 	             "Терминал: u <В>, i <А>, a <град.>, ku <KP> <KI>, ki <KP> <KI> (K * 4096), d - платы АЦП; Enter - состояние\r\n"
@@ -875,3 +902,4 @@ int main(void) {
 		UART_PutText("> ");
 	}
 }
+#endif

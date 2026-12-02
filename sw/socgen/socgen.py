@@ -51,7 +51,7 @@ TYPES = {
     "stim":   dict(title="STIM",   slot=0x13, cat="custom", irq=True,  module="stim_top"),
     "uart":   dict(title="UART",   slot=0x14, cat="iface",  irq=True,  module="uart_top"),
     "spiflash": dict(title="SPIFLASH", slot=0x15, cat="iface", irq=False, module="spiflash_top"),
-    "sifu":   dict(title="SIFU",   slot=0x16, cat="custom", irq=True,  module="sifu_top"),
+    "sifu":   dict(title="SIFU",   slot=0x16, cat="custom", irq=False, module="sifu_top"),
     "adc":    dict(title="ADC",    slot=0x17, cat="custom", irq=True,  module="adc_top"),
 }
 SV_B0, SV_B1, SV_D0 = "1'b0", "1'b1", "16'd0"   #Значения не подключённых входов
@@ -62,11 +62,6 @@ UART_BAUDS = [1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 46080
 UART_PARITY = {"none": 0, "even": 1, "odd": 2}
 FIFO_DEPTHS = [8, 16, 32]
 FLASH_MB = [1, 2, 4, 8, 16]
-#СИФУ (sifu): входы платы синхронизации NSB и выходы на тиристоры. Тик ГПН - SYSCLK / (DIV + 1); пила 12 бит,
-#насыщается на 4095. Полупериод сети 50 Гц - SAW_HZ / 100 тиков; меньше 8192 - иначе флаг потери синхронизации
-SIFU_SYNC = ["ab", "ba", "bc", "cb", "ca", "ac"]
-SIFU_GATES = [f"vs{k}" for k in range(1, 7)]
-SIFU_SAW_MAX = 4095
 #АЦП ADC121S051 (adc121): платы ADC_V (напряжение) и ADC_C (ток). Пересчёт кода: (код - offset) * scale
 #мк-единиц (мкВ, мкА). ADC_V, режим DC, исходная плата (5 x 360 кОм): 323242 мкВ на код - issue
 #Artel-Inc/temporary#3 (3.31 В * 400 / 4096); режим AC: смещение 1.652 В = код 2045
@@ -187,6 +182,14 @@ def first_of_type(m, inst):
 
 
 # --- Сигналы ---
+SIFU_SYNC_PINS = ("ab", "ba", "bc", "cb", "ca", "ac")
+SIFU_GATE_PINS = ("vs1", "vs2", "vs3", "vs4", "vs5", "vs6")
+
+
+def sifu_connected(inst):
+    return all(inst_pin(inst, key) is not None for key in SIFU_SYNC_PINS + SIFU_GATE_PINS)
+
+
 def inst_signals(inst):
     """Сигналы устройства, которым нужен вывод: (ключ, подпись, направление, обязателен)."""
     t = inst["type"]
@@ -198,6 +201,12 @@ def inst_signals(inst):
         return [("out", "выход ШИМ", "output", False)] if inst.get("out") is not None else []
     if t == "uart":
         return [("tx", "TX", "output", True), ("rx", "RX", "input", True)]
+    if t == "sifu":
+        if not any(inst.get(key) is not None for key in SIFU_SYNC_PINS + SIFU_GATE_PINS):
+            return []
+        sig = [(key, key.upper(), "input", True) for key in SIFU_SYNC_PINS]
+        sig += [(key, key.upper(), "output", True) for key in SIFU_GATE_PINS]
+        return sig
     if t == "spiflash":
         return [("sck", "SCK", "output", True), ("cs", "CS#", "output", True),
                 ("mosi", "MOSI", "output", True), ("miso", "MISO", "input", True)]
@@ -210,10 +219,6 @@ def inst_signals(inst):
             if inst.get(f"cmp{i}") is not None:
                 sig.append((f"cmp{i}", f"{c} CMP", "input", False))
         return sig
-    if t == "sifu":
-        return ([(k, k.upper(), "input", True) for k in SIFU_SYNC] +
-                [(k, k.upper(), "output", True) for k in SIFU_GATES] +
-                ([("grid", "GRID", "output", False)] if inst.get("grid") is not None else []))
     return []
 
 
@@ -232,11 +237,6 @@ def adc_ch(inst, i):
     a = {k: v for k, v in inst.items() if k != "channels"}
     a.update(adc_channels(inst)[i])
     return a
-
-
-def sifu_amax(si):
-    """Наибольший угол при управлении по прямой связи: 120 эл. град. при 50 Гц, но не больше alphaMax."""
-    return max(0, min(round(si["half"] * 120 / 180), si["alphaMax"]))
 
 
 def inst_pin(inst, key):
@@ -416,22 +416,6 @@ def flash_info(m, f):
     user = baddr + BOOT_REGION if boot else (dev_of(m)["cfgUser"] if cfg else 0)
     return dict(div=div, sck=sysclk_hz(m) / (2 * (div + 1)), size=size, boot=boot, bootAddr=baddr,
                 fpgaConfig=cfg, user=user, userSize=max(0, size - user))
-
-
-def sifu_info(m, s):
-    """СИФУ: делитель тика ГПН, фактическая частота пилы (Гц), тиков на полупериод сети 50 Гц, сдвиг и
-    длительность импульса (тики), наибольший угол управления (эл. град.) и длительность импульса (мкс, град.)."""
-    f = sysclk_hz(m)
-    saw = float(s.get("sawHz", 500000))
-    div = max(0, round(f / saw) - 1) if saw > 0 else -1
-    real = f / (div + 1) if div >= 0 else 0.0
-    delay, pulse = int(s.get("delayTicks", 400)), int(s.get("pulseTicks", 150))
-    half = real / 100.0                          #Тиков на полупериод 50 Гц (10 мс)
-    amax = SIFU_SAW_MAX - 1 - delay - pulse      #Наибольший ALPHA, при котором импульс целый
-    deg = (lambda ticks: ticks * 180.0 / half) if half else (lambda ticks: 0.0)
-    return dict(div=div, saw=real, half=half, delay=delay, pulse=pulse, alphaMax=amax,
-                alphaMaxDeg=deg(amax), pulseUs=pulse / real * 1e6 if real else 0.0, pulseDeg=deg(pulse),
-                delayDeg=deg(delay))
 
 
 def adc121_clock(m):
@@ -763,20 +747,6 @@ def validate(m, dev):
                 if ai["budget"] < ADC121_DELAY_NS:
                     errors.append(f"{n}: при SCLK {ai['sclk'] / 1e6:.2f} МГц на задержку DOUT остаётся {ai['budget']:.0f} нс "
                                   f"(изоляторы и АЦП ~60 нс, нужно не меньше {ADC121_DELAY_NS}) - уменьшите частоту SCLK")
-        if inst["type"] == "sifu":
-            si = sifu_info(m, inst)
-            if not 0 <= si["div"] <= 0xFFFF:
-                errors.append(f"{n}: частоту пилы {inst.get('sawHz')} Гц при частоте {sysclk_hz(m)} Гц не получить (DIV 0..65535)")
-            if not (0 <= si["delay"] <= SIFU_SAW_MAX and 0 <= si["pulse"] <= SIFU_SAW_MAX):
-                errors.append(f"{n}: сдвиг DELAY и длительность импульса - 0..4095 тиков")
-            elif si["alphaMax"] < 0:
-                errors.append(f"{n}: DELAY + длительность импульса больше пилы (4094 тика) - импульсов не будет")
-            elif si["half"] and si["alphaMaxDeg"] < 120:
-                warns.append(f"{n}: угол управления - только до {si['alphaMaxDeg']:.1f} эл. град. (нужно 120): "
-                             f"уменьшите частоту пилы, DELAY или длительность импульса")
-            if si["half"] >= 8192:
-                errors.append(f"{n}: полупериод 50 Гц - {si['half']:.0f} тиков, больше 8191: модуль будет считать, "
-                              f"что синхронизации нет - уменьшите частоту пилы")
     if len([i for i in insts(m, "spiflash") if i.get("fpgaConfig", False)]) > 1:
         errors.append("Конфигурацию ПЛИС может хранить только одна флеш (выводы MSPI)")
 
@@ -1110,26 +1080,16 @@ def gen_top(m, bases, cfg_rel):
             w(f"              .adc_sdo({cat_('sdo', '')}), .adc_cmp({cat_('cmp', SV_B1)}),")
             w(f"              .win_i({adc_win_net(m, inst)}), .wmean_o({h}_wmean), .wstb_o({h}_wstb), .irq(irq_{h}));")
         elif t == "sifu":
-            si = sifu_info(m, inst)
-            w(f"    //-{num}- {inst_title(inst)}: СИФУ трёхфазного мостового выпрямителя, тик ГПН {fmt_mhz(round(si['saw']) / 1e3)} кГц "
-              f"(DIV {si['div']}), DELAY {si['delay']}, импульс {si['pulse']} тиков")
-            w(f"    //    регистры с {base}; входы - плата синхронизации NSB (0 - оптрон открыт), выходы - тиристоры VS1..VS6; "
-              + ("есть имитатор сети" if inst.get("sim", True) else "без имитатора сети"))
-            w(f"    logic irq_{h};")
-            uext = 0
-            matlab = inst.get("generator") == "SIFU_MATLAB"
-            generator = ", .MATLAB_EN(1'b1)" if matlab else ""
-            w(f"    sifu_top #(.MEMORY_TYPE(DMEM_TYPE), .DIV_INIT(16'd{si['div']}), .DELAY_INIT(12'd{si['delay']}), "
-              f".WIDTH_INIT(12'd{si['pulse']}), .SIM_EN({1 if inst.get('sim', True) else 0}),")
-            w(f"               .AMAX_INIT(12'd{sifu_amax(si)}), .UEXT_EN(1'b{uext}){generator}) {h}")
-            w("                (.clk(clk_per), .rst(rst_per),")
-            w(f"                 {bus},")
-            w("                 " + ", ".join(f".sync_{k}({net[name + '.' + k]})" for k in SIFU_SYNC) + ",")
-            w("                 " + ", ".join(f".{k}({net[name + '.' + k]})" for k in SIFU_GATES) + ",")
-            grid = net.get(f"{name}.grid", "")
-            w(f"                 .grid_o({grid}),")
-            w("                 .tick_o(), .run_o(), .u_i(16'd0),   //Угол - регистр ALPHA (регулятор - программа)")
-            w(f"                 .irq(irq_{h}));" + ("" if grid else "   //выход «сеть есть» не выведен"))
+            w(f"    //-{num}- {inst_title(inst)}: регистры с {base}")
+            w(f"    sifu_top #(.MEMORY_TYPE(DMEM_TYPE)) {h}")
+            w("              (.clk(clk_per), .rst(rst_per),")
+            w(f"               {bus},")
+            sync = [f".sync_{k}({net.get(f'{name}.{k}', SV_B1)})" for k in SIFU_SYNC_PINS]
+            gates = [f".{k}({net.get(f'{name}.{k}', '')})" for k in SIFU_GATE_PINS]
+            w(f"               {', '.join(sync[:3])},")
+            w(f"               {', '.join(sync[3:])},")
+            w(f"               {', '.join(gates[:3])},")
+            w(f"               {', '.join(gates[3:])});")
         w("")
         num += 1
 
@@ -1295,13 +1255,7 @@ def gen_soc_h(m, bases, cfg_rel):
                         ("INDEX", f"{k}U", "Номер канала в блоке")]:
                     chan_lines.append(cdef(f"{C}_{suf}", val, com))
         if t == "sifu":
-            si = sifu_info(m, inst)
-            params += [("DIV_DEFAULT", f"{si['div']}U", "Делитель тика ГПН после сброса: SYSCLK_HZ / (DIV + 1)"),
-                       ("SAW_HZ", f"{round(si['saw'])}U", "Частота тиков ГПН при DIV_DEFAULT, Гц"),
-                       ("DELAY_DEFAULT", f"{si['delay']}U", "DELAY_RC_COMPENSATION после сброса, тиков"),
-                       ("WIDTH_DEFAULT", f"{si['pulse']}U", "Длительность импульса после сброса, тиков"),
-                       ("SIM", "1" if inst.get("sim", True) else "0", "Есть имитатор сети (CR.SIM, SIMCFG)"),
-                       ("AMAX_DEFAULT", f"{sifu_amax(si)}U", "Наибольший угол при CR.UEXT после сброса, тиков (120 эл. град.)")]
+            params += [("CONNECTED", "1" if sifu_connected(inst) else "0", "Подключены NSB и выходы VS")]
         for suf, val, com in params:
             w(cdef(f"{N}_{suf}", val, com))
         for ln in chan_lines:

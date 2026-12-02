@@ -3,14 +3,15 @@
 //tck_pad_i - JTAG отладчика (выделенные выводы GW1NR-9, IO_LOC не нужен). Сигналы JTAG выбираются
 //тактом clk в jtag_tap_gowin, поэтому пути между доменами не анализируются.
 create_clock -name clk     -period 37.037 -waveform {0 18.518} [get_ports {CLOCK}]
-//Такт конвейерного ядра и памяти (CORE_TYPE = PIPELINE_CORE): работает на 45 МГц от PLL (параметры PLL_*
-//в top.sv), а ограничение - цель 50 МГц (20 нс). С целью выше рабочей частоты Gowin размещает и трассирует
-//лучше, чем с целью, равной ей (шаги 17 и 20 журнала в hw/info/performance_roadmap.md). Поэтому отрицательный
-//запас в отчёте - нормальное состояние; годность проверяется по Fmax clk_core (Max Frequency Summary):
-//она должна быть не ниже рабочей частоты PLL. Так же проверяет итог сборки sw/socgen/socgen.py --build.
+//Такт конвейерного ядра и памяти: работает на 40,5 МГц от PLL (параметры PLL_* в top.sv).
+//Цель размещения и трассировки — 21,5 нс (около 46,5 МГц).
+//Отчёт может показывать отрицательный запас относительно цели размещения.
+//sw/socgen/socgen.py --build проверяет Fmax clk_core относительно рабочей частоты PLL.
 //Fmax конвейера с расширением M - 48.1-49.5 МГц (шаг 20). В однотактном ядре такт ядра получается из
 //clk_base делением на 3 (clock.sv) и этим ограничением не описан.
-create_clock -name clk_core -period 20 -waveform {0 10} [get_pins {cpu/clk_pll/pll/CLKOUT}]
+create_clock -name clk_core -period 21.5 -waveform {0 10.75} [get_pins {cpu/clk_pll/pll/CLKOUT}]
+// Такт пилы получается из clk_core. Деление на 2 задаёт самый быстрый режим при SAW_DIVIDER = 0.
+create_generated_clock -name clk_saw -source [get_pins {cpu/clk_pll/pll/CLKOUT}] -master_clock clk_core -divide_by 2 [get_nets {sifu/clk_saw}]
 create_clock -name clk_tck -period 400.000 -waveform {0 200.000} [get_ports {tck_pad_i}]
 //Р3/Р4: запас 0.5 нс к периоду такта ядра (джиттер PLL и резерв). Fmax в отчёте учитывает его, то есть
 //занижена на этот запас.

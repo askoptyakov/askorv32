@@ -60,7 +60,6 @@ module top #(
     output wire         VS4,                  //вывод 68
     output wire         VS5,                  //вывод 30
     output wire         VS6,                  //вывод 56
-    output wire         GRID,                 //вывод 51
     //ADC
     output wire         ADC_V_CS,             //вывод 32
     output wire         ADC_V_SCLK,           //вывод 72
@@ -165,18 +164,14 @@ module top #(
                  .Write(uart_Write), .Read(sRead[2]), .Addr(uart_Addr), .WData(uart_WriteData), .RData(uart_ReadData),
                  .tx(UART_TX), .rx(UART_RX), .irq(irq_uart));
 
-    //-4- SIFU: СИФУ трёхфазного мостового выпрямителя, тик ГПН 500 кГц (DIV 80), DELAY 400, импульс 150 тиков
-    //    регистры с 32'h1600_0000; входы - плата синхронизации NSB (0 - оптрон открыт), выходы - тиристоры VS1..VS6; есть имитатор сети
-    logic irq_sifu;
-    sifu_top #(.MEMORY_TYPE(DMEM_TYPE), .DIV_INIT(16'd80), .DELAY_INIT(12'd400), .WIDTH_INIT(12'd150), .SIM_EN(1),
-               .AMAX_INIT(12'd3333), .UEXT_EN(1'b0), .MATLAB_EN(1'b1)) sifu
-                (.clk(clk_per), .rst(rst_per),
-                 .Write(sifu_Write), .Addr(sifu_Addr), .WData(sifu_WriteData), .RData(sifu_ReadData),
-                 .sync_ab(NSB_AB), .sync_ba(NSB_BA), .sync_bc(NSB_BC), .sync_cb(NSB_CB), .sync_ca(NSB_CA), .sync_ac(NSB_AC),
-                 .vs1(VS1), .vs2(VS2), .vs3(VS3), .vs4(VS4), .vs5(VS5), .vs6(VS6),
-                 .grid_o(GRID),
-                 .tick_o(), .run_o(), .u_i(16'd0),   //Угол - регистр ALPHA (регулятор - программа)
-                 .irq(irq_sifu));
+    //-4- SIFU: регистры с 32'h1600_0000
+    sifu_top #(.MEMORY_TYPE(DMEM_TYPE)) sifu
+              (.clk(clk_per), .rst(rst_per),
+               .Write(sifu_Write), .Addr(sifu_Addr), .WData(sifu_WriteData), .RData(sifu_ReadData),
+               .sync_ab(NSB_AB), .sync_ba(NSB_BA), .sync_bc(NSB_BC),
+               .sync_cb(NSB_CB), .sync_ca(NSB_CA), .sync_ac(NSB_AC),
+               .vs1(VS1), .vs2(VS2), .vs3(VS3),
+               .vs4(VS4), .vs5(VS5), .vs6(VS6));
 
     //-5- ADC: АЦП ADC121S051, каналов 2 (V - плата ADC_V, C - плата ADC_C), такт clk_adc 54 МГц, SCLK 6.75 МГц (DIV 3), до 327 тыс. отсчётов/с на канал, среднее по 1
     //    регистры канала i - с 32'h1700_0000 + i * 0x40
@@ -192,8 +187,7 @@ module top #(
 
     //-6- Прерывания периферии: источники PLIC (MEI, векторный режим) и локальные линии LI0..LI15
     //    UART: источник PLIC 1
-    //    SIFU: источник PLIC 2
-    //    ADC: источник PLIC 3
-    assign irq_src   = {1'b0, 1'b0, 1'b0, 1'b0, 1'b0, irq_adc, irq_sifu, irq_uart};   //старший разряд - источник 8, младший - источник 1
+    //    ADC: источник PLIC 2
+    assign irq_src   = {1'b0, 1'b0, 1'b0, 1'b0, 1'b0, 1'b0, irq_adc, irq_uart};   //старший разряд - источник 8, младший - источник 1
     assign irq_local = 16'd0;
 endmodule

@@ -1,0 +1,304 @@
+[
+ {
+  "InstFile" : "C:/GitHub/askorv32/hw/src/top.sv",
+  "InstLine" : 14,
+  "InstName" : "top",
+  "ModuleFile" : "C:/GitHub/askorv32/hw/src/top.sv",
+  "ModuleLine" : 14,
+  "ModuleName" : "top",
+  "SubInsts" : [
+   {
+    "InstFile" : "C:/GitHub/askorv32/hw/src/top.sv",
+    "InstLine" : 85,
+    "InstName" : "riscv",
+    "ModuleFile" : "C:/GitHub/askorv32/hw/src/core.sv",
+    "ModuleLine" : 1,
+    "ModuleName" : "core",
+    "SubInsts" : [
+     {
+      "InstFile" : "C:/GitHub/askorv32/hw/src/core.sv",
+      "InstLine" : 51,
+      "InstName" : "cu",
+      "ModuleFile" : "C:/GitHub/askorv32/hw/src/core.sv",
+      "ModuleLine" : 148,
+      "ModuleName" : "control_unit"
+     },
+     {
+      "InstFile" : "C:/GitHub/askorv32/hw/src/core.sv",
+      "InstLine" : 54,
+      "InstName" : "pu",
+      "ModuleFile" : "C:/GitHub/askorv32/hw/src/core.sv",
+      "ModuleLine" : 228,
+      "ModuleName" : "conflict_prevention_unit"
+     },
+     {
+      "InstFile" : "C:/GitHub/askorv32/hw/src/core.sv",
+      "InstLine" : 64,
+      "InstName" : "fetch",
+      "ModuleFile" : "C:/GitHub/askorv32/hw/src/core.sv",
+      "ModuleLine" : 281,
+      "ModuleName" : "fetch"
+     },
+     {
+      "InstFile" : "C:/GitHub/askorv32/hw/src/core.sv",
+      "InstLine" : 73,
+      "InstName" : "rm_fetch",
+      "ModuleFile" : "C:/GitHub/askorv32/hw/src/core.sv",
+      "ModuleLine" : 706,
+      "ModuleName" : "regmem"
+     },
+     {
+      "InstFile" : "C:/GitHub/askorv32/hw/src/core.sv",
+      "InstLine" : 74,
+      "InstName" : "rd_fetch",
+      "ModuleFile" : "C:/GitHub/askorv32/hw/src/core.sv",
+      "ModuleLine" : 662,
+      "ModuleName" : "regdata"
+     },
+     {
+      "InstFile" : "C:/GitHub/askorv32/hw/src/core.sv",
+      "InstLine" : 77,
+      "InstName" : "decode",
+      "ModuleFile" : "C:/GitHub/askorv32/hw/src/core.sv",
+      "ModuleLine" : 322,
+      "ModuleName" : "decode"
+     },
+     {
+      "InstFile" : "C:/GitHub/askorv32/hw/src/core.sv",
+      "InstLine" : 87,
+      "InstName" : "rd_decode",
+      "ModuleFile" : "C:/GitHub/askorv32/hw/src/core.sv",
+      "ModuleLine" : 662,
+      "ModuleName" : "regdata"
+     },
+     {
+      "InstFile" : "C:/GitHub/askorv32/hw/src/core.sv",
+      "InstLine" : 89,
+      "InstName" : "rf_decode",
+      "ModuleFile" : "C:/GitHub/askorv32/hw/src/core.sv",
+      "ModuleLine" : 684,
+      "ModuleName" : "regrf"
+     },
+     {
+      "InstFile" : "C:/GitHub/askorv32/hw/src/core.sv",
+      "InstLine" : 91,
+      "InstName" : "rc_decode",
+      "ModuleFile" : "C:/GitHub/askorv32/hw/src/core.sv",
+      "ModuleLine" : 728,
+      "ModuleName" : "regcontrol"
+     },
+     {
+      "InstFile" : "C:/GitHub/askorv32/hw/src/core.sv",
+      "InstLine" : 95,
+      "InstName" : "execute",
+      "ModuleFile" : "C:/GitHub/askorv32/hw/src/core.sv",
+      "ModuleLine" : 436,
+      "ModuleName" : "execute"
+     },
+     {
+      "InstFile" : "C:/GitHub/askorv32/hw/src/core.sv",
+      "InstLine" : 101,
+      "InstName" : "bu",
+      "ModuleFile" : "C:/GitHub/askorv32/hw/src/core.sv",
+      "ModuleLine" : 204,
+      "ModuleName" : "branch_unit"
+     },
+     {
+      "InstFile" : "C:/GitHub/askorv32/hw/src/core.sv",
+      "InstLine" : 105,
+      "InstName" : "rd_execute",
+      "ModuleFile" : "C:/GitHub/askorv32/hw/src/core.sv",
+      "ModuleLine" : 662,
+      "ModuleName" : "regdata"
+     },
+     {
+      "InstFile" : "C:/GitHub/askorv32/hw/src/core.sv",
+      "InstLine" : 107,
+      "InstName" : "rf_execute",
+      "ModuleFile" : "C:/GitHub/askorv32/hw/src/core.sv",
+      "ModuleLine" : 684,
+      "ModuleName" : "regrf"
+     },
+     {
+      "InstFile" : "C:/GitHub/askorv32/hw/src/core.sv",
+      "InstLine" : 109,
+      "InstName" : "rc_execute",
+      "ModuleFile" : "C:/GitHub/askorv32/hw/src/core.sv",
+      "ModuleLine" : 728,
+      "ModuleName" : "regcontrol"
+     },
+     {
+      "InstFile" : "C:/GitHub/askorv32/hw/src/core.sv",
+      "InstLine" : 112,
+      "InstName" : "memory",
+      "ModuleFile" : "C:/GitHub/askorv32/hw/src/core.sv",
+      "ModuleLine" : 542,
+      "ModuleName" : "memory"
+     },
+     {
+      "InstFile" : "C:/GitHub/askorv32/hw/src/core.sv",
+      "InstLine" : 120,
+      "InstName" : "rm_memory",
+      "ModuleFile" : "C:/GitHub/askorv32/hw/src/core.sv",
+      "ModuleLine" : 706,
+      "ModuleName" : "regmem"
+     },
+     {
+      "InstFile" : "C:/GitHub/askorv32/hw/src/core.sv",
+      "InstLine" : 121,
+      "InstName" : "rd_memory",
+      "ModuleFile" : "C:/GitHub/askorv32/hw/src/core.sv",
+      "ModuleLine" : 662,
+      "ModuleName" : "regdata"
+     },
+     {
+      "InstFile" : "C:/GitHub/askorv32/hw/src/core.sv",
+      "InstLine" : 123,
+      "InstName" : "rf_memory",
+      "ModuleFile" : "C:/GitHub/askorv32/hw/src/core.sv",
+      "ModuleLine" : 684,
+      "ModuleName" : "regrf"
+     },
+     {
+      "InstFile" : "C:/GitHub/askorv32/hw/src/core.sv",
+      "InstLine" : 125,
+      "InstName" : "rc_memory",
+      "ModuleFile" : "C:/GitHub/askorv32/hw/src/core.sv",
+      "ModuleLine" : 728,
+      "ModuleName" : "regcontrol"
+     },
+     {
+      "InstFile" : "C:/GitHub/askorv32/hw/src/core.sv",
+      "InstLine" : 128,
+      "InstName" : "writeback",
+      "ModuleFile" : "C:/GitHub/askorv32/hw/src/core.sv",
+      "ModuleLine" : 587,
+      "ModuleName" : "writeback"
+     }
+    ]
+   },
+   {
+    "InstFile" : "C:/GitHub/askorv32/hw/src/top.sv",
+    "InstLine" : 92,
+    "InstName" : "imem",
+    "ModuleFile" : "C:/GitHub/askorv32/hw/src/mem.sv",
+    "ModuleLine" : 2,
+    "ModuleName" : "mem"
+   },
+   {
+    "InstFile" : "C:/GitHub/askorv32/hw/src/top.sv",
+    "InstLine" : 108,
+    "InstName" : "memmux",
+    "ModuleFile" : "C:/GitHub/askorv32/hw/src/periph/mux.sv",
+    "ModuleLine" : 1,
+    "ModuleName" : "memmux"
+   },
+   {
+    "InstFile" : "C:/GitHub/askorv32/hw/src/top.sv",
+    "InstLine" : 121,
+    "InstName" : "dmem",
+    "ModuleFile" : "C:/GitHub/askorv32/hw/src/mem.sv",
+    "ModuleLine" : 2,
+    "ModuleName" : "mem"
+   },
+   {
+    "InstFile" : "C:/GitHub/askorv32/hw/src/top.sv",
+    "InstLine" : 128,
+    "InstName" : "gpio",
+    "ModuleFile" : "C:/GitHub/askorv32/hw/src/periph/gpio.sv",
+    "ModuleLine" : 1,
+    "ModuleName" : "gpio_top"
+   },
+   {
+    "InstFile" : "C:/GitHub/askorv32/hw/src/top.sv",
+    "InstLine" : 134,
+    "InstName" : "tm1638",
+    "ModuleFile" : "C:/GitHub/askorv32/hw/src/periph/tm1638.sv",
+    "ModuleLine" : 1,
+    "ModuleName" : "tm1638_top",
+    "SubInsts" : [
+     {
+      "InstFile" : "C:/GitHub/askorv32/hw/src/periph/tm1638.sv",
+      "InstLine" : 53,
+      "InstName" : "tm1638_board_controller",
+      "ModuleFile" : "C:/GitHub/askorv32/hw/src/periph/tm1638.sv",
+      "ModuleLine" : 72,
+      "ModuleName" : "tm1638_board_controller",
+      "SubInsts" : [
+       {
+        "InstFile" : "C:/GitHub/askorv32/hw/src/periph/tm1638.sv",
+        "InstLine" : 191,
+        "InstName" : "tm1638_sio",
+        "ModuleFile" : "C:/GitHub/askorv32/hw/src/periph/tm1638.sv",
+        "ModuleLine" : 289,
+        "ModuleName" : "tm1638_sio"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "InstFile" : "C:/GitHub/askorv32/hw/src/top.sv",
+    "InstLine" : 141,
+    "InstName" : "stim",
+    "ModuleFile" : "C:/GitHub/askorv32/hw/src/periph/simple_timer/tim.sv",
+    "ModuleLine" : 1,
+    "ModuleName" : "stim_top",
+    "SubInsts" : [
+     {
+      "InstFile" : "C:/GitHub/askorv32/hw/src/periph/simple_timer/tim.sv",
+      "InstLine" : 82,
+      "InstName" : "simple_tim",
+      "ModuleFile" : "C:/GitHub/askorv32/hw/src/periph/simple_timer/tim.sv",
+      "ModuleLine" : 91,
+      "ModuleName" : "simple_tim"
+     }
+    ]
+   },
+   {
+    "InstFile" : "C:/GitHub/askorv32/hw/src/top.sv",
+    "InstLine" : 149,
+    "InstName" : "Pll",
+    "ModuleFile" : "C:/GitHub/askorv32/hw/src/gowin_rpll/gowin_rpll.v",
+    "ModuleLine" : 10,
+    "ModuleName" : "Gowin_rPLL"
+   },
+   {
+    "InstFile" : "C:/GitHub/askorv32/hw/src/top.sv",
+    "InstLine" : 154,
+    "InstName" : "adc_v_v",
+    "ModuleFile" : "C:/GitHub/askorv32/hw/src/periph/adc-v/adc-v.sv",
+    "ModuleLine" : 2,
+    "ModuleName" : "adc_v_top",
+    "SubInsts" : [
+     {
+      "InstFile" : "C:/GitHub/askorv32/hw/src/periph/adc-v/adc-v.sv",
+      "InstLine" : 54,
+      "InstName" : "adc_v",
+      "ModuleFile" : "C:/GitHub/askorv32/hw/src/periph/adc-v/adc-v.sv",
+      "ModuleLine" : 61,
+      "ModuleName" : "adc121s051_interface"
+     }
+    ]
+   },
+   {
+    "InstFile" : "C:/GitHub/askorv32/hw/src/top.sv",
+    "InstLine" : 160,
+    "InstName" : "adc_curernt",
+    "ModuleFile" : "C:/GitHub/askorv32/hw/src/periph/adc-v/adc-v.sv",
+    "ModuleLine" : 2,
+    "ModuleName" : "adc_v_top",
+    "SubInsts" : [
+     {
+      "InstFile" : "C:/GitHub/askorv32/hw/src/periph/adc-v/adc-v.sv",
+      "InstLine" : 54,
+      "InstName" : "adc_v",
+      "ModuleFile" : "C:/GitHub/askorv32/hw/src/periph/adc-v/adc-v.sv",
+      "ModuleLine" : 61,
+      "ModuleName" : "adc121s051_interface"
+     }
+    ]
+   }
+  ]
+ }
+]

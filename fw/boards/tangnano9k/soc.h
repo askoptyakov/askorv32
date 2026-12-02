@@ -69,12 +69,7 @@
 /* SIFU */
 #define SIFU_BASE						(0x16000000U)
 #define SIFU							((SIFU_TypeDef*) SIFU_BASE)
-#define SIFU_DIV_DEFAULT				80U		//Делитель тика ГПН после сброса: SYSCLK_HZ / (DIV + 1)
-#define SIFU_SAW_HZ						500000U		//Частота тиков ГПН при DIV_DEFAULT, Гц
-#define SIFU_DELAY_DEFAULT				400U		//DELAY_RC_COMPENSATION после сброса, тиков
-#define SIFU_WIDTH_DEFAULT				150U		//Длительность импульса после сброса, тиков
-#define SIFU_SIM						1		//Есть имитатор сети (CR.SIM, SIMCFG)
-#define SIFU_AMAX_DEFAULT				3333U		//Наибольший угол при CR.UEXT после сброса, тиков (120 эл. град.)
+#define SIFU_CONNECTED					1		//Подключены NSB и выходы VS
 
 /* ADC */
 #define ADC_BASE						(0x17000000U)
@@ -119,12 +114,10 @@
 typedef enum
 {
   PLIC_SRC_UART = 1,		//UART
-  PLIC_SRC_SIFU = 2,		//SIFU
-  PLIC_SRC_ADC = 3		//ADC
+  PLIC_SRC_ADC = 2		//ADC
 } PLIC_SRC_Type;
 #define PLIC_UART_IRQHandler			PLIC_SRC1_IRQHandler
-#define PLIC_SIFU_IRQHandler			PLIC_SRC2_IRQHandler
-#define PLIC_ADC_IRQHandler				PLIC_SRC3_IRQHandler
+#define PLIC_ADC_IRQHandler				PLIC_SRC2_IRQHandler
 
 /* Выводы GPIO: имя цепи из конфигуратора -> <ИМЯ>_PIN (номер линии) и <ИМЯ>_PORT (блок GPIO);
    цепь LED[3] даёт имя LED3. Шина (LED[0], LED[1]...) на одном блоке: <ИМЯ>_MSK, <ИМЯ>_POS, <ИМЯ>_PORT.

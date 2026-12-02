@@ -137,8 +137,8 @@ __ADC121_INLINE uint32_t ADC121_GetFrame(ADC121_TypeDef *adc) { return adc->SR >
 __ADC121_INLINE void ADC121_IT_Enable(ADC121_TypeDef *adc, uint32_t it)  { adc->CR |=  (it & ADC121_CR_IT); }
 __ADC121_INLINE void ADC121_IT_Disable(ADC121_TypeDef *adc, uint32_t it) { adc->CR &= ~(it & ADC121_CR_IT); }
 
-/* —реднее за окно (блок с <»ћя>_WIN): отсчЄты между закрыти€ми окна - стробом пр€мой св€зи (например,
-   начало полуволны —»‘”, SIFU.tick) или ADC121_WindowClose. «начение - код * 16 (4 дробных бита) */
+/* —реднее за окно (блок с <»ћя>_WIN): отсчЄты между закрыти€ми окна по входному стробу
+   или по команде ADC121_WindowClose. «начение - код * 16 (4 дробных бита) */
 __ADC121_INLINE void ADC121_WindowClose(ADC121_TypeDef *adc) { adc->CR |= ADC121_CR_WCLOSE; }
 __ADC121_INLINE uint32_t ADC121_GetWMean(ADC121_TypeDef *adc)  { return adc->WMEAN & 0xFFFFU; }
 __ADC121_INLINE uint32_t ADC121_GetWCount(ADC121_TypeDef *adc) { return (adc->WMEAN >> 16) & 0xFFFU; }

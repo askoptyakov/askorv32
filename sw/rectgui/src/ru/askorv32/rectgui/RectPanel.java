@@ -32,12 +32,13 @@ import org.eclipse.swt.widgets.Text;
  */
 public class RectPanel {
     private static final Preferences PREFS = Preferences.userRoot().node("ru/askorv32/rectgui");
-    private static final String[] MODES = { "Имитатор сети, угол вручную", "Сеть, угол вручную", "Сеть, ПИ-регулятор (U с ограничением I)" };
-    private static final String[] LOCAL = { "импульсы сняты", "DI1 - имитатор, угол", "DI2 - сеть, угол", "DI3 - сеть, ПИ-регулятор", "несколько DI - импульсы сняты" };
+    private static final int MODE_GRID = 2, MODE_REG = 3;
+    private static final String[] MODES = { "Сеть, угол вручную", "Сеть, ПИ-регулятор (U с ограничением I)" };
+    private static final String[] LOCAL = { "импульсы сняты", "режим 1", "DI2 - сеть, угол", "DI3 - сеть, ПИ-регулятор", "несколько DI - импульсы сняты" };
     private static final String[][] ERRORS = {     //Бит #S err: подпись, пояснение
-        { "Нет сети", "нет напряжения сети на входах синхронизации (или имитатор выключен)" },
-        { "Нет синхронизации", "фазы сети не следуют по порядку: обрыв входа платы NSB" },
-        { "Была потеря синхронизации", "защёлкнуто до «Сбросить»" },
+        { "Нет сети", "внешняя схема не подтвердила синхронизацию сети" },
+        { "Нет синхронизации", "бит состояния предыдущих прошивок" },
+        { "Авария сети", "внешний сигнал аварии или потеря синхронизации во время работы" },
         { "АЦП U: ошибка кадра", "плата напряжения не отвечает или перезапускалась; защёлкнуто" },
         { "АЦП I: ошибка кадра", "плата тока не отвечает или перезапускалась; защёлкнуто" },
         { "Компаратор платы U", "вход CMP платы напряжения сработал" },
@@ -49,7 +50,7 @@ public class RectPanel {
     private Display display;
     private Combo portCombo;
     private Button connect, remote, onOff, scopeOn, zero, freeze;
-    private final Button[] modeBtn = new Button[3];
+    private final Button[] modeBtn = new Button[MODES.length];
     private Label linkState, runState, measU, measI, measA, measF, measReg, frameInfo;
     private final Label[] errLamp = new Label[ERRORS.length];
     private Text uSet, iLim, alpha, kpU, kiU, kpI, kiI, log;
@@ -185,15 +186,15 @@ public class RectPanel {
         remote.addListener(SWT.Selection, e -> {
             if (!updating) send("@R " + (remote.getSelection() ? 1 : 0));
         });
-        for (int k = 0; k < 3; k++) {
-            final int m = k + 1;
-            modeBtn[k] = new Button(g, SWT.RADIO);
-            modeBtn[k].setText(MODES[k]);
-            modeBtn[k].addListener(SWT.Selection, e -> {
-                if (!updating && modeBtn[m - 1].getSelection()) send("@M " + m);
+        for (int k = 0; k < modeBtn.length; k++) {
+            int mode = MODE_GRID + k;
+            Button button = new Button(g, SWT.RADIO);
+            modeBtn[k] = button;
+            button.setText(MODES[k]);
+            button.addListener(SWT.Selection, e -> {
+                if (!updating && button.getSelection()) send("@M " + mode);
             });
         }
-        modeBtn[0].setToolTipText("Синхронизация от имитатора сети в ПЛИС (50 Гц). Только без силовой части под напряжением!");
         onOff = new Button(g, SWT.PUSH);
         onOff.setFont(bigFont);
         GridData od = new GridData(SWT.FILL, SWT.CENTER, true, false);
@@ -463,8 +464,9 @@ public class RectPanel {
     private void enableControls(boolean on) {
         boolean r = on && st != null && st.getOrDefault("r", 0) != 0;
         remote.setEnabled(on);
-        for (Button b : modeBtn) b.setEnabled(r);
-        onOff.setEnabled(r);
+        for (Button button : modeBtn) button.setEnabled(r);
+        int pm = r ? st.getOrDefault("pm", MODE_GRID) : 0;
+        onOff.setEnabled(r && (st.getOrDefault("on", 0) != 0 || pm == MODE_GRID || pm == MODE_REG));
     }
 
     private void send(String cmd) {
@@ -512,15 +514,15 @@ public class RectPanel {
         linkState.getParent().layout();
         remote.setSelection(r != 0);
         int sel = r != 0 ? pm : m;
-        for (int k = 0; k < 3; k++) modeBtn[k].setSelection(sel == k + 1);
+        for (int k = 0; k < modeBtn.length; k++) modeBtn[k].setSelection(sel == MODE_GRID + k);
         enableControls(true);
         boolean onNow = r != 0 ? on != 0 : en != 0;
         onOff.setText(onNow ? "ВЫКЛЮЧИТЬ" : "ВКЛЮЧИТЬ");
         onOff.setForeground(onNow ? red : green);
         String rs;
         if (en == 0) rs = "Импульсы сняты";
-        else if (run != 0) rs = "Импульсы идут" + (m == 1 ? " (имитатор сети)" : "");
-        else rs = "Импульсы разрешены, но " + ((err & 1) != 0 ? "нет сети" : "нет синхронизации");
+        else if (run != 0) rs = "Импульсы идут";
+        else rs = (err & 1) != 0 ? "Импульсы разрешены, сети нет" : "Импульсы разрешены, выходы заблокированы";
         runState.setText(rs);
         runState.setForeground(en == 0 ? gray : run != 0 ? green : amber);
 
@@ -539,8 +541,8 @@ public class RectPanel {
         int f = s.getOrDefault("f", 0);
         measF.setText("Сеть: " + (f > 0 ? num(f / 100.0, 2) + " Гц" : "нет") + (s.containsKey("st") ? ", шагов регулятора " + s.get("st") + "/с" : ""));
         String reg = "";
-        if (m == 3) reg = run == 0 ? "Регулятор стоит (нет импульсов)" : cc != 0 ? "ОГРАНИЧЕНИЕ ТОКА" : "Стабилизация напряжения";
-        if (m == 3 && s.containsKey("ou")) reg += "; выходы PI_U " + s.get("ou") + ", PI_I " + s.get("oi");
+        if (m == MODE_REG) reg = run == 0 ? "Регулятор стоит (нет импульсов)" : cc != 0 ? "ОГРАНИЧЕНИЕ ТОКА" : "Стабилизация напряжения";
+        if (m == MODE_REG && s.containsKey("ou")) reg += "; выходы PI_U " + s.get("ou") + ", PI_I " + s.get("oi");
         measReg.setText(reg);
         measReg.setForeground(cc != 0 ? amber : measA.getForeground());
         for (int k = 0; k < errLamp.length; k++) errLamp[k].setForeground((err >> k & 1) != 0 ? red : green);

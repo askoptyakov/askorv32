@@ -1,0 +1,13 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "askorv32-rectpult"
+version = "0.2.0"
+description = "Пульт тиристорного выпрямителя askoRV32"
+requires-python = ">=3.10"
+dependencies = ["pyserial>=3.5,<4"]
+
+[project.gui-scripts]
+rectpult = "rectpult.app:main"
