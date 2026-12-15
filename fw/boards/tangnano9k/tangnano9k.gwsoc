@@ -2,6 +2,7 @@
   "format": "askorv32-gwsoc",
   "version": 2,
   "board": { "id": "tangnano9k", "title": "Tang Nano 9K", "buildConfig": "TangNano9K", "loader": "tangnano9k" },
+  "firmware": { "rtos": "baremetal", "tickHz": 1000 },
   "device": "GW1NR-LV9QN88PC6/I5",
   "paths": {
     "hw": "../../../hw/boards/tangnano9k",

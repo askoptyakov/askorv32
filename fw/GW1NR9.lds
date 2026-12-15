@@ -75,3 +75,11 @@ SECTIONS {			/* Описание секций памяти */
 	} >DMEM
     
 }
+
+/* RTOS scaffold limits shared by TangNano9K and TangPrimer20K.
+   Keep the existing .data load layout and leave bare-metal behavior unchanged. */
+ASSERT(!DEFINED(__askorv_freertos) || SIZEOF(.text) <= 16K,
+       "FreeRTOS firmware exceeds the common 16 KiB instruction memory limit")
+ASSERT(!DEFINED(__askorv_freertos) || _estack <= ORIGIN(DMEM) + 8K,
+       "FreeRTOS data, heap and stacks exceed 8 KiB DMEM")
+PROVIDE(__freertos_irq_stack_top = _estack);

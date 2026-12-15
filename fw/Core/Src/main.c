@@ -1,3 +1,6 @@
+#include "firmware_mode.h"
+#if !ASKORV_USE_FREERTOS
+
 /*
  ******************************************************************************
  * @file        main.c
@@ -2205,3 +2208,5 @@ unsigned int dig_transform(unsigned int digit) {
 	d_out = d_out |  (d_in % 10);
 	return d_out;
 }
+
+#endif /* !ASKORV_USE_FREERTOS */

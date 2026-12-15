@@ -137,7 +137,11 @@ public class GwsocEditor extends EditorPart {
             case "save" -> { if (arg != null) writeFile(arg); }
             case "build" -> {
                 //Файл не сохранился - сборки не будет: странице сразу конец сборки, иначе шкала ждёт бесконечно
-                if (arg != null && writeFile(arg)) runBuild();
+                if (arg != null && writeFile(arg)) runBuild(false);
+                else browser.execute("window.gwsoc && gwsoc.buildDone(false);");
+            }
+            case "firmware" -> {
+                if (arg != null && writeFile(arg)) runBuild(true);
                 else browser.execute("window.gwsoc && gwsoc.buildDone(false);");
             }
             case "readme" -> { if (arg != null) sendReadme(arg); }
@@ -245,9 +249,10 @@ public class GwsocEditor extends EditorPart {
     }
 
     // --- Сборка ---
-    private void runBuild() {
+    private void runBuild(boolean firmwareOnly) {
         if (buildJob != null && buildJob.getState() != Job.NONE) {
             status("Сборка уже идёт", "");
+            browser.execute("window.gwsoc && gwsoc.buildDone(false);");
             return;
         }
         File cfg = file.getLocation().toFile();
@@ -256,23 +261,25 @@ public class GwsocEditor extends EditorPart {
             text = new String(in.readAllBytes(), StandardCharsets.UTF_8);
         } catch (IOException | CoreException e) {
             status("Ошибка чтения: " + e.getMessage(), "err");
+            browser.execute("window.gwsoc && gwsoc.buildDone(false);");
             return;
         }
         File generator = new File(cfg.getParentFile(), jsonPath(text, "generator", "../sw/socgen/socgen.py"));
         File hwDir = new File(cfg.getParentFile(), jsonPath(text, "hw", "../hw"));
         MessageConsole console = console();
-        status("Сборка…", "");   //Консоль сама не открывается: ход - полосой в конфигураторе, подробности - в консоли
+        status(firmwareOnly ? "Настройки прошивки…" : "Сборка…", "");   //Консоль сама не открывается: ход - полосой в конфигураторе, подробности - в консоли
 
-        buildJob = new Job("Сборка ПЛИС askoRV32") {
+        final String jobName = firmwareOnly ? "Настройки прошивки askoRV32" : "Сборка ПЛИС askoRV32";
+        buildJob = new Job(jobName) {
             @Override
             protected IStatus run(IProgressMonitor monitor) {
                 int code = -1;
                 int warnings = 0;
-                monitor.beginTask("Сборка ПЛИС askoRV32", 100);
+                monitor.beginTask(jobName, 100);
                 int done = 0;
                 Display.getDefault().asyncExec(() -> progress(0, "Генерация файлов"));
                 try (MessageConsoleStream out = console.newMessageStream()) {
-                    List<String> cmd = new ArrayList<>(List.of(python(), generator.getCanonicalPath(), cfg.getCanonicalPath(), "--build"));
+                    List<String> cmd = new ArrayList<>(List.of(python(), generator.getCanonicalPath(), cfg.getCanonicalPath(), firmwareOnly ? "--firmware-only" : "--build"));
                     out.println("> " + String.join(" ", cmd));
                     ProcessBuilder pb = new ProcessBuilder(cmd).directory(cfg.getParentFile()).redirectErrorStream(true);
                     Map<String, String> env = pb.environment();
@@ -307,14 +314,15 @@ public class GwsocEditor extends EditorPart {
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                 }
-                refresh(hwDir, monitor);
+                refresh(firmwareOnly ? cfg.getParentFile() : hwDir, monitor);
                 monitor.done();
                 final int c = code, w = warnings;
                 Display.getDefault().asyncExec(() -> {
                     try (InputStream in = file.getContents(true)) {
                         sendResources(new String(in.readAllBytes(), StandardCharsets.UTF_8));
                     } catch (IOException | CoreException ignored) { }
-                    if (c == 0) status(w == 0 ? "Сборка завершена" : "Сборка завершена, предупреждений: " + w + " (см. консоль)", "ok");
+                    if (c == 0 && firmwareOnly) status("Настройки применены. Соберите проект C в Eclipse.", "ok");
+                    else if (c == 0) status(w == 0 ? "Сборка завершена" : "Сборка завершена, предупреждений: " + w + " (см. консоль)", "ok");
                     else if (c == 1) status("Ошибки в конфигурации - см. консоль «" + CONSOLE_NAME + "»", "err");
                     else status("Сборка не удалась - см. консоль «" + CONSOLE_NAME + "»", "err");
                     //Конец сборки: кнопка снова активна, вместо шкалы - ресурсы; к статусу добавляется время сборки

@@ -216,6 +216,7 @@ function normalize(m) {
   m.ioDefaults = Object.assign({ ioType: 'LVCMOS18', pull: 'UP', drive: '8', vccio: '1.8' }, m.ioDefaults);
   m.pins = m.pins || {};
   m.build = Object.assign({ toolchain: 'gowin' }, m.build);
+  m.firmware = Object.assign({ rtos: 'baremetal', tickHz: 1000 }, m.firmware);
   return m;
 }
 
@@ -489,6 +490,10 @@ const clockCapable = n => { const c = PIN[n] && PIN[n].cfg || ''; return /GCLK|P
 // --- Проверка ---
 function validate(m) {
   const out = [];
+  if (!['baremetal', 'freertos'].includes(m.firmware.rtos))
+    out.push({ lvl: 'err', text: 'Прошивка: режим должен быть Без ОС или FreeRTOS' });
+  if (!Number.isInteger(m.firmware.tickHz) || m.firmware.tickHz < 1 || m.firmware.tickHz > 10000)
+    out.push({ lvl: 'err', text: 'Прошивка: частота тика 1..10000 Гц' });
   //Имена устройств
   const seen = new Map();
   for (const inst of m.periph) {
@@ -1257,6 +1262,8 @@ function setBuilding(on) {
   const b = document.getElementById('build');
   b.disabled = on;
   b.classList.toggle('busy', on);
+  document.getElementById('applyFirmware').disabled = on;
+  document.getElementById('rtosMode').disabled = on;
   document.getElementById('prog').hidden = !on;
   document.getElementById('res').hidden = on;
   clearInterval(buildTimer);
@@ -1962,7 +1969,7 @@ function pinsSorted(p) {
 }
 //Порядок разделов в файле
 function ordered(m) {
-  const keys = ['format', 'version', 'board', 'device', 'paths', 'core', 'clock', 'reset', 'periph', 'ioDefaults', 'banks', 'pins', 'build'];
+  const keys = ['format', 'version', 'board', 'device', 'paths', 'core', 'clock', 'reset', 'periph', 'ioDefaults', 'banks', 'pins', 'firmware', 'build'];
   const o = {};
   for (const k of keys) if (k in m) o[k] = m[k];
   for (const k of Object.keys(m)) if (!(k in o)) o[k] = m[k];
@@ -1986,6 +1993,7 @@ window.gwsoc = {
       document.getElementById('devname').textContent = (model.board && model.board.title) || '';
       document.getElementById('device').value = DEV.part;
       document.getElementById('toolchain').value = model.build.toolchain;
+      document.getElementById('rtosMode').value = model.firmware.rtos;
       render();
       setStatus('', '');
       if (ren.length) { dirty = true; host('dirty'); setStatus(`Единственный блок типа - без номера: ${ren.join(', ')}. Сохраните файл`, ''); }
@@ -2016,6 +2024,13 @@ window.gwsoc = {
 function doSave() {
   if (!inHost()) { setStatus('Сохранение доступно при запуске из Eclipse', ''); return; }
   host('save', window.gwsoc.getJson());
+}
+function doApplyFirmware() {
+  if (!model || building) return;
+  if (!inHost()) { setStatus('Применение режима прошивки доступно из Eclipse', ''); return; }
+  setStatus('Применяю настройки прошивки…', '');
+  setBuilding(true);
+  host('firmware', window.gwsoc.getJson());
 }
 function doBuild() {
   if (building) return;
@@ -2069,6 +2084,13 @@ document.getElementById('loadRate').addEventListener('change', e => {
   changed();
 });
 document.getElementById('build').addEventListener('click', doBuild);
+document.getElementById('applyFirmware').addEventListener('click', doApplyFirmware);
+document.getElementById('rtosMode').addEventListener('change', e => {
+  if (!model) return;
+  model.firmware.rtos = e.target.value;
+  changed();
+  setStatus('Нажмите «Применить к прошивке», затем соберите C-проект в Eclipse', '');
+});
 document.getElementById('addBlock').addEventListener('click', () => model && openLibrary());
 document.getElementById('ioDefaults').addEventListener('click', () => model && ioDefaultsDialog());
 document.getElementById('zoomIn').addEventListener('click', () => { zoom = (zoom || currentScale()) * 1.2; applyZoom(); });

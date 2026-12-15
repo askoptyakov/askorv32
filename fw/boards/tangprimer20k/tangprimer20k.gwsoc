@@ -2,6 +2,7 @@
   "format": "askorv32-gwsoc",
   "version": 2,
   "board": { "id": "tangprimer20k", "title": "Tang Primer 20K", "buildConfig": "TangPrimer20K", "loader": "tangprimer20k" },
+  "firmware": { "rtos": "baremetal", "tickHz": 1000 },
   "device": "GW2A-LV18PG256C8/I7",
   "paths": {
     "hw": "../../../hw/boards/tangprimer20k",
