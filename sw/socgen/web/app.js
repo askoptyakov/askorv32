@@ -67,6 +67,10 @@ const TYPES = {
   uart: { title: 'UART', ru: 'Приёмопередатчик', cat: 'iface', slot: 0x14, irq: true,
     about: 'Приёмопередатчик UART: FIFO 8–32 байта, чётность, 1–2 стоп-бита, прерывания по заполнению FIFO и по ошибке приёма.',
     defaults: () => ({ tx: null, rx: null, baud: 115200, parity: 'none', stop: 1, fifo: 16, irq: 'plic' }) },
+  // Блок MPM поставляется с проектом платы. Его RTL добавляет генератор из paths.generator.
+  qspi3: { title: 'QSPI3', ru: 'Обмен с ESP32', cat: 'iface', slot: 0x1a, irq: false, boardOnly: true,
+    about: 'MPM v0.0.1. ESP32 задаёт SCLK и CS. GW2A принимает данные по SD0 и передаёт по SD1. Блок добавляет генератор платы MPM.',
+    defaults: () => ({ sclk: null, cs_n: null, mosi: null, miso: null }) },
   spiflash: { title: 'SPIFLASH', ru: 'Флеш-память SPI', cat: 'iface', slot: 0x15, irq: false,
     about: 'Контроллер внешней SPI-флеш: загрузка программы в IMEM/DMEM после сброса (образ записывает openFPGALoader), обмен с флеш из программы - хранение параметров. По умолчанию - выводы MSPI (флеш конфигурации ПЛИС): Tang Nano 9K - 59..62, Tang Primer 20K - L10, M9, R10, P10.',
     defaults: () => ({ sck: null, cs: null, mosi: null, miso: null, sizeMB: 4, div: 1, fpgaConfig: false, bootAddr: '0x100000' }),
@@ -235,6 +239,8 @@ function instSignals(inst) {
                            { key: 'stb', label: 'STB', dir: 'output' }];
     case 'stim': return inst.out != null ? [{ key: 'out', label: 'PWM', dir: 'output' }] : [];
     case 'uart': return [{ key: 'tx', label: 'TX', dir: 'output' }, { key: 'rx', label: 'RX', dir: 'input' }];
+    case 'qspi3': return [{ key: 'sclk', label: 'SCLK', dir: 'input' }, { key: 'cs_n', label: 'CS#', dir: 'input' },
+                          { key: 'mosi', label: 'SD0', dir: 'input' }, { key: 'miso', label: 'SD1', dir: 'output' }];
     case 'spiflash': return [{ key: 'sck', label: 'SCK', dir: 'output' }, { key: 'cs', label: 'CS#', dir: 'output' },
                              { key: 'mosi', label: 'MOSI', dir: 'output' }, { key: 'miso', label: 'MISO', dir: 'input' }];
     case 'adc121': return [{ key: 'cs', label: 'CS', dir: 'output' }, { key: 'sclk', label: 'SCLK', dir: 'output' },
@@ -1262,7 +1268,6 @@ function setBuilding(on) {
   const b = document.getElementById('build');
   b.disabled = on;
   b.classList.toggle('busy', on);
-  document.getElementById('applyFirmware').disabled = on;
   document.getElementById('rtosMode').disabled = on;
   document.getElementById('prog').hidden = !on;
   document.getElementById('res').hidden = on;
@@ -1649,6 +1654,7 @@ function instForm(inst, v) {
     (${esc(DEV.series)}: до ${hex6(CFG_REGION)}), программа - образом с адреса образа; после сброса загрузчик копирует её в IMEM/DMEM.
     Пишет «riscv SPI-FLASH». Свободная область - ${esc(inst.name)}_USER_ADDR в soc.h. Выводы MSPI: Tang Nano 9K (P25Q32U) - 59 SCLK, 60 CS#,
     61 MOSI, 62 MISO; Tang Primer 20K - L10, M9, R10, P10. Генератор сам включает в Gowin EDA «MSPI как обычные I/O».</p>`;
+  if (t.boardOnly) return h + `<p class="note">${esc(t.about)}</p>`;
   h += `<div class="pane-actions"><button type="button" data-act="readme">Описание модуля</button>
         <button type="button" class="danger" data-act="remove">Удалить блок</button></div>`;
   return h;
@@ -1833,7 +1839,7 @@ function showLibraryList() {
   const body = document.getElementById('libBody');
   document.getElementById('libTitle').textContent = 'Библиотека периферии';
   body.innerHTML = Object.entries(CATS).map(([ck, c]) => {
-    const list = Object.entries(TYPES).filter(([, t]) => t.cat === ck);
+    const list = Object.entries(TYPES).filter(([, t]) => t.cat === ck && !t.boardOnly);
     if (!list.length) return '';
     return `<h4><span class="dot" style="background:${c.color}"></span>${c.title}</h4>` + list.map(([k, t]) => {
       const n = insts(model, k).length;
@@ -2025,15 +2031,8 @@ function doSave() {
   if (!inHost()) { setStatus('Сохранение доступно при запуске из Eclipse', ''); return; }
   host('save', window.gwsoc.getJson());
 }
-function doApplyFirmware() {
-  if (!model || building) return;
-  if (!inHost()) { setStatus('Применение режима прошивки доступно из Eclipse', ''); return; }
-  setStatus('Применяю настройки прошивки…', '');
-  setBuilding(true);
-  host('firmware', window.gwsoc.getJson());
-}
 function doBuild() {
-  if (building) return;
+  if (!model || building) return;
   const errs = validate(model).issues.filter(i => i.lvl === 'err');
   if (errs.length) { setStatus(`Сборка невозможна: ошибок ${errs.length} (см. «Проверка»)`, 'err'); return; }
   if (!inHost()) { setStatus('Сборка доступна при запуске из Eclipse', ''); return; }
@@ -2084,12 +2083,11 @@ document.getElementById('loadRate').addEventListener('change', e => {
   changed();
 });
 document.getElementById('build').addEventListener('click', doBuild);
-document.getElementById('applyFirmware').addEventListener('click', doApplyFirmware);
 document.getElementById('rtosMode').addEventListener('change', e => {
   if (!model) return;
   model.firmware.rtos = e.target.value;
   changed();
-  setStatus('Нажмите «Применить к прошивке», затем соберите C-проект в Eclipse', '');
+  setStatus('Нажмите «Собрать», чтобы применить настройки проекта', '');
 });
 document.getElementById('addBlock').addEventListener('click', () => model && openLibrary());
 document.getElementById('ioDefaults').addEventListener('click', () => model && ioDefaultsDialog());
