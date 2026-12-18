@@ -54,6 +54,7 @@ TYPES = {
     "sifu":   dict(title="SIFU",   slot=0x16, cat="custom", irq=True,  module="sifu_top"),
     "adc121": dict(title="ADC121", slot=0x17, cat="custom", irq=True,  module="adc121_top"),
     "pireg":  dict(title="PIREG",  slot=0x19, cat="custom", irq=True,  module="pireg_top"),
+    "can":    dict(title="CAN", slot=0x1C, cat="iface", irq=True, module="askorv_can_top"),
 }
 #Прямые связи между блоками в ПЛИС, без процессора ("links" экземпляра в .gwsoc: {"вход": "БЛОК.выход"}).
 #Вид: val - 16 бит со стробом нового значения, stb - строб, lvl - уровень. Вход val берёт значение (и строб,
@@ -117,7 +118,7 @@ SV_KEYWORDS = {"input", "output", "inout", "wire", "logic", "reg", "module", "en
 RESERVED_NETS = {"tck_pad_i", "tms_pad_i", "tdi_pad_i", "tdo_pad_o", "clk_per", "rst_per", "bus_per_Write",
                  "bus_per_Read", "bus_per_Addr", "bus_per_WData", "bus_per_RData", "irq_local", "irq_src",
                  "sRead", "top", "cpu", "permux", "memmux", "gpio_top", "stim_top", "tm1638_top", "uart_top",
-                 "spiflash_top", "sifu_top", "adc121_top", "boot_hold", "boot_Write", "boot_Addr", "boot_WData",
+                 "spiflash_top", "sifu_top", "adc121_top", "askorv_can_top", "boot_hold", "boot_Write", "boot_Addr", "boot_WData",
                  "CORE_TYPE", "M_EXT", "DIV_BPC", "RF_TYPE", "IMEM_TYPE", "BSRAM_IMEM_SIZE", "SYNTH_IMEM_SIZE", "IMEM_INIT_FILE",
                  "DMEM_TYPE", "BSRAM_DMEM_SIZE", "SYNTH_DMEM_SIZE", "DMEM_INIT_FILE", "DEBUG_EN", "PLIC_SOURCES",
                  "FCLKIN", "PLL_DEVICE", "XTAL_KHZ", "PLL_IDIV_SEL", "PLL_FBDIV_SEL", "PLL_ODIV_SEL", "WIN_MASK", "CLK_BASE_MHZ",
@@ -209,7 +210,7 @@ def inst_signals(inst):
         return [("dio", "DIO", "inout", True), ("clk", "CLK", "output", True), ("stb", "STB", "output", True)]
     if t == "stim":
         return [("out", "выход ШИМ", "output", False)] if inst.get("out") is not None else []
-    if t == "uart":
+    if t in ("uart", "can"):
         return [("tx", "TX", "output", True), ("rx", "RX", "input", True)]
     if t == "spiflash":
         return [("sck", "SCK", "output", True), ("cs", "CS#", "output", True),
@@ -1133,6 +1134,12 @@ def gen_top(m, bases, cfg_rel):
             w("                (.clk(clk_per), .rst(rst_per),")
             w(f"                 {bus},")
             w(f"                 .tim_out({out}), .irq(irq_{h}));" + ("" if out else "   //выход ШИМ не выведен"))
+        elif t == "can":
+            w(f"    logic irq_{h};")
+            w(f"    askorv_can_top #(.MEMORY_TYPE(DMEM_TYPE)) {h}")
+            w("                (.clk(clk_per), .rst(rst_per),")
+            w(f"                 {bus},")
+            w(f"                 .tx({net[name + '.tx']}), .rx({net[name + '.rx']}), .irq(irq_{h}));")
         elif t == "uart":
             div, real, err = uart_div(m, inst)
             par = UART_PARITY[inst.get("parity", "none")]
@@ -1799,6 +1806,29 @@ def dev_vcc_note(vcc):
     return {"1.2": "GW1NR-9", "1.0": "GW2A-18"}.get(vcc, "кристалла")
 
 
+def sync_gprj_can(m, gprj):
+    """Add/remove CAN's ordered mixed-language inputs without regenerating the project."""
+    if not gprj.exists():
+        return
+    base = ROOT / "hw" / "src" / "periph" / "can"
+    vhdl = ["can_pkg", "can_controller_pkg", "edge_detector", "synchronizer",
+            "can_prescaler", "can_btl", "can_bsp", "can_controller"]
+    sources = [(base / "noasic" / "src" / (name + ".vhd"), "file.vhdl") for name in vhdl]
+    sources += [(base / "can_phy.vhd", "file.vhdl"), (base / "can.sv", "file.verilog")]
+    old = gprj.read_text(encoding="utf-8")
+    new = re.sub(r"(?ms)^        <!-- ASKORV_CAN_BEGIN -->.*?^        <!-- ASKORV_CAN_END -->\n?", "", old)
+    if insts(m, "can"):
+        lines = ["        <!-- ASKORV_CAN_BEGIN -->"]
+        for path, lang in sources:
+            rel = os.path.relpath(path, gprj.parent).replace(os.sep, "/")
+            lines.append(f'        <File path="{rel}" type="{lang}" enable="1"/>')
+        lines.append("        <!-- ASKORV_CAN_END -->")
+        new = new.replace("    <FileList>\n", "    <FileList>\n" + "\n".join(lines) + "\n", 1)
+    if new != old:
+        gprj.write_text(new, encoding="utf-8", newline="")
+
+
+
 def check_gprj_modules(m, gprj):
     """Модули блоков конфигурации есть в исходниках проекта Gowin (riscv.gprj): новый тип периферии - новый файл,
     его вписывают в проект вручную (элемент File)."""
@@ -2000,6 +2030,7 @@ def main():
         changed = write_if_changed(path, text, enc)
         print(f"  {os.path.relpath(path, ROOT)}: {'обновлён' if changed else 'без изменений'}")
     gprj = hw / "riscv.gprj"
+    sync_gprj_can(m, gprj)
     check_gprj_modules(m, gprj)
     if sync_gprj_device(gprj, dev):
         print(f"  {os.path.relpath(gprj, ROOT)}: кристалл {dev['part']}")
@@ -2021,6 +2052,8 @@ def main():
         progress(1, "Генерация файлов")
         try:
             if toolchain == "apicula":
+                if insts(m, "can"):
+                    raise ConfigError("CAN требует Gowin EDA: встроенный маршрут Apicula не компилирует VHDL")
                 build_oss(m, hw, cst, a.oss, fout)
             else:
                 build_gowin(m, hw, a.gowin, fout)

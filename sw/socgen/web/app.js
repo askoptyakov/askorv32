@@ -64,6 +64,9 @@ const TYPES = {
   stim: { title: 'STIM', ru: 'Таймер, ШИМ', cat: 'custom', slot: 0x13, irq: true,
     about: 'Простой таймер: предделитель, счёт вверх или вниз, выход ШИМ, прерывание по переполнению.',
     defaults: () => ({ width: 16, out: null, irq: 'plic' }) },
+  can: { title: 'CAN', ru: 'Классический CAN', cat: 'iface', slot: 0x1c, irq: true,
+    about: 'CAN 2.0A/B: три ящика TX, два FIFO RX, фильтры, прерывания. Внешний трансивер, сборка Gowin EDA.',
+    defaults: () => ({ tx: null, rx: null, irq: 'plic' }) },
   uart: { title: 'UART', ru: 'Приёмопередатчик', cat: 'iface', slot: 0x14, irq: true,
     about: 'Приёмопередатчик UART: FIFO 8–32 байта, чётность, 1–2 стоп-бита, прерывания по заполнению FIFO и по ошибке приёма.',
     defaults: () => ({ tx: null, rx: null, baud: 115200, parity: 'none', stop: 1, fifo: 16, irq: 'plic' }) },
@@ -158,7 +161,7 @@ const SV_KEYWORDS = new Set(['input', 'output', 'inout', 'wire', 'logic', 'reg',
 const RESERVED_NETS = new Set(['tck_pad_i', 'tms_pad_i', 'tdi_pad_i', 'tdo_pad_o',
   'clk_per', 'rst_per', 'bus_per_Write', 'bus_per_Read', 'bus_per_Addr', 'bus_per_WData', 'bus_per_RData', 'irq_local', 'irq_src',
   'sRead', 'top', 'cpu', 'permux', 'memmux', 'gpio_top', 'stim_top', 'tm1638_top', 'uart_top',
-  'spiflash_top', 'sifu_top', 'adc121_top', 'boot_hold', 'boot_Write', 'boot_Addr', 'boot_WData',
+  'spiflash_top', 'sifu_top', 'adc121_top', 'askorv_can_top', 'boot_hold', 'boot_Write', 'boot_Addr', 'boot_WData',
   'CORE_TYPE', 'M_EXT', 'DIV_BPC', 'RF_TYPE', 'IMEM_TYPE', 'BSRAM_IMEM_SIZE', 'SYNTH_IMEM_SIZE', 'IMEM_INIT_FILE',
   'DMEM_TYPE', 'BSRAM_DMEM_SIZE', 'SYNTH_DMEM_SIZE', 'DMEM_INIT_FILE', 'DEBUG_EN', 'PLIC_SOURCES',
   'FCLKIN', 'PLL_DEVICE', 'XTAL_KHZ', 'PLL_IDIV_SEL', 'PLL_FBDIV_SEL', 'PLL_ODIV_SEL', 'WIN_MASK', 'CLK_BASE_MHZ', 'CLK_DMEM_MHZ']);
@@ -238,6 +241,7 @@ function instSignals(inst) {
     case 'tm1638': return [{ key: 'dio', label: 'DIO', dir: 'inout' }, { key: 'clk', label: 'CLK', dir: 'output' },
                            { key: 'stb', label: 'STB', dir: 'output' }];
     case 'stim': return inst.out != null ? [{ key: 'out', label: 'PWM', dir: 'output' }] : [];
+    case 'can':
     case 'uart': return [{ key: 'tx', label: 'TX', dir: 'output' }, { key: 'rx', label: 'RX', dir: 'input' }];
     case 'qspi3': return [{ key: 'sclk', label: 'SCLK', dir: 'input' }, { key: 'cs_n', label: 'CS#', dir: 'input' },
                           { key: 'mosi', label: 'SD0', dir: 'input' }, { key: 'miso', label: 'SD1', dir: 'output' }];

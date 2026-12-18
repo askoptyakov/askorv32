@@ -3,6 +3,11 @@
 #if ASKORV_USE_FREERTOS
 #include "FreeRTOS.h"
 #include "task.h"
+#include "plic.h"
+#if defined(CAN_PRESENT) && CAN_PRESENT
+#include <stdbool.h>
+extern bool askorv_freertos_plic_irq(uint32_t src) __attribute__((weak));
+#endif
 
 extern void freertos_risc_v_trap_handler(void);
 
@@ -31,7 +36,19 @@ void freertos_risc_v_application_exception_handler(void)
 
 void freertos_risc_v_application_interrupt_handler(void)
 {
-    /* Peripheral IRQ/PLIC dispatch must be implemented before enabling sources. */
+#if defined(CAN_PRESENT) && CAN_PRESENT
+    uint32_t mcause;
+    __asm volatile ("csrr %0, mcause" : "=r"(mcause));
+    if (mcause == UINT32_C(0x8000000b) && askorv_freertos_plic_irq != NULL) {
+        uint32_t src = PLIC_Claim();
+        if (src == 0) return;
+        /* The opt-in handler services the peripheral before PLIC completion. */
+        if (src <= PLIC_NUM_SOURCES && askorv_freertos_plic_irq(src)) {
+            PLIC_Complete((PLIC_SRC_Type)src);
+            return;
+        }
+    }
+#endif
     askorv_freertos_panic();
 }
 

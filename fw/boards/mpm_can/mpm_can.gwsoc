@@ -1,0 +1,96 @@
+{
+  "format": "askorv32-gwsoc",
+  "version": 2,
+  "board": {
+    "id": "mpm_can",
+    "title": "MPM v0.0.1 CAN smoke test"
+  },
+  "device": "GW2A-LV18PG256C8/I7",
+  "firmware": {
+    "rtos": "baremetal",
+    "tickHz": 1000
+  },
+  "paths": {
+    "hw": "../../../hw/boards/mpm_can",
+    "soc": "soc.h"
+  },
+  "core": {
+    "coreType": "pipeline",
+    "mExt": true,
+    "divBpc": 2,
+    "rfType": "lut",
+    "debug": true,
+    "plicSources": 8,
+    "imem": {
+      "type": "bsram",
+      "kb": 32,
+      "init": "i.mem"
+    },
+    "dmem": {
+      "type": "bsram",
+      "kb": 8,
+      "init": "d.mem"
+    }
+  },
+  "clock": {
+    "xtalMHz": 27,
+    "xtalPin": "H11",
+    "pll": {
+      "mode": "auto",
+      "targetMHz": 60,
+      "idiv": 8,
+      "fbdiv": 19,
+      "odiv": 16
+    }
+  },
+  "reset": {
+    "pin": "T10"
+  },
+  "periph": [
+    {
+      "type": "can",
+      "name": "CAN1",
+      "base": "auto",
+      "irq": "plic",
+      "tx": "P1",
+      "rx": "P2"
+    },
+    {
+      "type": "can",
+      "name": "CAN2",
+      "base": "auto",
+      "irq": "plic",
+      "tx": "N3",
+      "rx": "M3"
+    }
+  ],
+  "ioDefaults": {
+    "ioType": "LVCMOS33",
+    "pull": "UP",
+    "drive": "8",
+    "vccio": "3.3"
+  },
+  "pins": {
+    "H11": {
+      "net": "CLOCK"
+    },
+    "T10": {
+      "net": "RESET"
+    },
+    "P1": {
+      "net": "CAN1_TX"
+    },
+    "P2": {
+      "net": "CAN1_RX"
+    },
+    "N3": {
+      "net": "CAN2_TX"
+    },
+    "M3": {
+      "net": "CAN2_RX"
+    }
+  },
+  "build": {
+    "toolchain": "gowin"
+  }
+}
