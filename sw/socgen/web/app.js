@@ -136,6 +136,10 @@ const FIFO_DEPTHS = [8, 16, 32];
 const FLASH_MB = [1, 2, 4, 8, 16];
 const BOOT_REGION = 0x10000;   //Область образа программы во флеш: 64 кБайт (как в socgen.py)
 const MEM_KB = [8, 16, 32];
+const SCOPE_DEPTHS = [512, 1024, 2048, 4096];
+const HYPERRAM_DEPTHS = [...SCOPE_DEPTHS, 8192, 16384, 32768];
+const SCOPE_STORAGE = [['bsram', 'BSRAM'], ['hyperram', 'HyperRAM · U10']];
+const scopeSize = d => `${d * 4 * 2 / 1024} КиБ`; // Четыре канала по 16 бит
 const IRQ_ROUTES = { plic: 'PLIC (по умолчанию)', local: 'локальная линия LI', none: 'не подключено' };
 //Place_Option Gowin EDA (build.placeOption; пусто - как записано в hw/impl/riscv_process_config.json)
 const PLACE_OPTIONS = [['', 'Place: как в проекте'], ['0', 'Place 0 - быстрее компиляция'], ['1', 'Place 1 - трассируемость'], ['2', 'Place 2 - тайминги']];
@@ -152,6 +156,44 @@ const FIXED_REGIONS = [
   { name: 'SIM',   slot: 0x1F, note: 'tohost симулятора' },
 ];
 const AUTO_FIRST = 0x11, AUTO_LAST = 0x1E;
+const isVienna = m => m.board?.id === 'mpm' && /ViennaMCB/i.test(m.board.title);
+const scopeExternal = m => isVienna(m) && m.scope?.storage === 'hyperram';
+const scopeDepths = m => scopeExternal(m) ? HYPERRAM_DEPTHS : SCOPE_DEPTHS;
+const validScopeStorage = m => !isVienna(m) || SCOPE_STORAGE.some(([key]) => m.scope?.storage === key);
+function scopeError(m) {
+  if (!m.scope) return '';
+  if (!validScopeStorage(m)) return 'SCOPE: выберите память BSRAM или HyperRAM';
+  if (!scopeDepths(m).includes(m.scope.depth))
+    return `SCOPE: выберите число отсчётов на канал (${scopeDepths(m).join(', ')})`;
+  return '';
+}
+// Согласовано с генератором Lab4. Два банка по 4096 занимают 32 из 46 блоков GW2A-18.
+function scopeBanks(m) {
+  if (!isVienna(m)) return 1;
+  const { imem, dmem } = m.core;
+  if (scopeExternal(m) || m.scope.depth <= 2048) return 2;
+  return imem.type === 'bsram' && imem.kb === 16 && dmem.type === 'bsram' && dmem.kb === 8 ? 2 : 1;
+}
+function scopeBsramBlocks(m) {
+  // В профиле Lab4 на 32 768 точек два блока SDPB образуют 64-битную очередь RAW.
+  if (scopeExternal(m)) return m.scope.depth === 32768 ? 2 : 0;
+  if (!m.scope || !SCOPE_DEPTHS.includes(m.scope.depth)) return 0;
+  // 4 × 16 бит × 256 отсчётов занимают один блок BSRAM.
+  return scopeBanks(m) * m.scope.depth / 256;
+}
+function scopeHyperramInfo(m) {
+  if (!scopeExternal(m) || !HYPERRAM_DEPTHS.includes(m.scope.depth)) return '';
+  const { depth } = m.scope;
+  // 4 канала × 16 бит на отсчёт. В каждом банке 512 пар MIN/MAX по 16 байт.
+  const tableKiB = depth >= 2048 ? 8 : 0;
+  const totalKiB = scopeBanks(m) * (depth / 128 + tableKiB);
+  const queueBlocks = scopeBsramBlocks(m);
+  // Генератор Lab4 требует тактирование 60 МГц. На коротких группах выше доля записей MIN/MAX.
+  const divider = depth === 2048 || depth === 4096 ? 3 : 2;
+  return `${tableKiB ? `<div class="muted">MIN/MAX · 512 интервалов · 2 × ${tableKiB} КиБ в U10</div>` : ''}
+    <div class="muted">Всего в U10 · ${totalKiB} КиБ · ${queueBlocks} ${queueBlocks ? 'блока BSRAM для очереди RAW' : 'блоков BSRAM'}</div>
+    <div class="muted">Минимальный делитель ${divider} · до ${60 / divider} Мвыб/с на канал</div>`;
+}
 
 const NET_RE = /^[A-Za-z_][A-Za-z0-9_$]*(\[(\d+)\])?$/;
 const NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,23}$/;
@@ -224,6 +266,12 @@ function normalize(m) {
   m.pins = m.pins || {};
   m.build = Object.assign({ toolchain: 'gowin' }, m.build);
   m.firmware = Object.assign({ rtos: 'baremetal', tickHz: 1000 }, m.firmware);
+  // SCOPE подключает генератор платы. Старые проекты Lab4 ещё не имеют поля scope.
+  if ('scope' in m || isVienna(m)) {
+    const cfg = m.scope === undefined ? {} : m.scope;
+    const defaults = isVienna(m) ? { depth: 1024, storage: 'bsram' } : { depth: 1024 };
+    m.scope = Object.assign(defaults, cfg && typeof cfg === 'object' && !Array.isArray(cfg) ? cfg : { depth: null });
+  }
   return m;
 }
 
@@ -404,7 +452,7 @@ const hex6 = v => '0x' + (v >>> 0).toString(16).toUpperCase().padStart(6, '0');
 //Регистровый файл на BSRAM (как rf_bsram в socgen.py): только у конвейерного ядра
 const rfBsram = m => (m.core.rfType === 'bsram' || m.core.rfType === 'bsram-edge') && m.core.coreType !== 'singlecycle';
 function bsramBlocks(m) {
-  let used = 0;
+  let used = scopeBsramBlocks(m);
   for (const k of ['imem', 'dmem']) if (m.core[k].type === 'bsram') used += Math.floor(Number(m.core[k].kb) / 2);
   return used + insts(m, 'tm1638').length + (rfBsram(m) ? 2 : 0);
 }
@@ -429,9 +477,18 @@ function parseBase(v) {
   return Number.isFinite(x) ? x : NaN;
 }
 function addressMap(m) {
-  const rows = FIXED_REGIONS.map(r => ({ name: r.name, slot: r.slot, color: 'var(--c-sys)', note: r.note, fixed: true }));
+  // Генератор платы добавляет эти устройства перед распределением окон auto.
+  // В periph файла .gwsoc их не дублируем.
+  const board = [];
+  if (isVienna(m)) board.push({ name: 'QSPI2', slot: 0x1B, note: 'параметры Flash' });
+  if (m.scope) board.push({ name: 'SCOPE', slot: 0x1E, note: 'осциллограф' });
+  const rows = FIXED_REGIONS.concat(board).map(r => ({ ...r, color: 'var(--c-sys)', fixed: true }));
   const taken = new Map(rows.map(r => [r.slot, r.name]));
   const issues = [];
+  for (const inst of m.periph) {
+    if (board.some(r => r.name === String(inst.name).toUpperCase()))
+      issues.push({ lvl: 'err', text: `Имя «${inst.name}» занято фиксированным устройством платы`, inst: inst.name });
+  }
   //Сначала ручные адреса, затем автоматические - чтобы ручной не был отнят автоматическим
   for (const pass of ['manual', 'auto']) {
     for (const inst of m.periph) {
@@ -597,8 +654,10 @@ function validate(m) {
   if (usedPlic.length && Math.max(...usedPlic) > nsrc)
     out.push({ lvl: 'err', text: `PLIC: устройствам нужно ${Math.max(...usedPlic)} источников, а в ядре ${nsrc} - увеличьте число источников PLIC`, inst: 'core' });
   if (irqs.filter(r => r.route === 'local').length > 16) out.push({ lvl: 'err', text: 'Локальных линий прерываний всего 16' });
+  const error = scopeError(m);
+  if (error) out.push({ lvl: 'err', text: error, inst: 'core' });
   const nbs = bsramBlocks(m);
-  if (nbs > BSRAM_TOTAL) out.push({ lvl: 'err', text: `BSRAM: нужно ${nbs} блоков, в ПЛИС ${BSRAM_TOTAL} - уменьшите IMEM/DMEM`, inst: 'core' });
+  if (nbs > BSRAM_TOTAL) out.push({ lvl: 'err', text: `BSRAM: нужно ${nbs} блоков, в ПЛИС ${BSRAM_TOTAL} - уменьшите IMEM/DMEM${scopeBsramBlocks(m) ? ' или глубину SCOPE' : ''}`, inst: 'core' });
   if (!c.mExt) out.push({ lvl: 'warn', text: 'Ядро без расширения M: в настройках проекта Eclipse замените -march=rv32im_zicsr на rv32i_zicsr', inst: 'core' });
 
   //Устройства
@@ -976,6 +1035,8 @@ function drawStruct(svg, v) {
     ['DEBUG', core.debug ? 'отладчик JTAG' : 'отладчик выключен'],
     ['BUS', 'шина bus_per'],
   ];
+  if (m.scope) sub.push(['SCOPE', scopeDepths(m).includes(m.scope.depth)
+    ? `${scopeExternal(m) ? 'HyperRAM' : '4 × ' + m.scope.depth} · ${scopeBanks(m)} × ${scopeSize(m.scope.depth)}` : 'выберите глубину']);
   const cpu = { x: SG.sysX, y: ck.y + ck.h + 34, w: SG.sysW, h: 30 + sub.length * 24 + 6 };
   const cpuG = blockBox(svg, cpu, 'CPU', 'var(--c-sys)', isSel({ kind: 'core' }), errInst.has('core'), () => select({ kind: 'core' }), null);
   sub.forEach(([t, d], i) => {
@@ -1235,7 +1296,7 @@ function renderResources() {
   const items = [
     { k: 'lut', name: 'Логические ячейки (LUT4, ALU, ROM16)', v: r.lut, src: when },
     { k: 'reg', name: 'Регистры (триггеры)', v: r.reg, src: when },
-    { k: 'bsram', name: 'Блоки памяти BSRAM (2 кБайт каждый): IMEM, DMEM, шрифты TM1638', v: [bsramBlocks(model), BSRAM_TOTAL], src: 'по конфигурации' },
+    { k: 'bsram', name: 'Блоки памяти BSRAM (2 кБайт каждый): IMEM, DMEM, регистры, шрифты TM1638' + (scopeBsramBlocks(model) ? ', SCOPE' : ''), v: [bsramBlocks(model), BSRAM_TOTAL], src: 'по конфигурации' },
     { k: 'dsp', name: 'Блоки DSP (умножители MULT18X18)', v: r.dsp, src: when },
     { k: 'io', name: 'Выводы I/O (с выводами JTAG отладчика)', v: [ioUsed, DEV.resources.io], src: 'по конфигурации' },
     { k: 'pll', name: 'Блоки rPLL', v: [1, DEV.resources.pll], src: 'по конфигурации' },
@@ -1273,6 +1334,7 @@ function setBuilding(on) {
   b.disabled = on;
   b.classList.toggle('busy', on);
   document.getElementById('rtosMode').disabled = on;
+  document.querySelectorAll('[name=scopeDepth], [name=scopeStorage]').forEach(e => { e.disabled = on; });
   document.getElementById('prog').hidden = !on;
   document.getElementById('res').hidden = on;
   clearInterval(buildTimer);
@@ -1793,6 +1855,30 @@ function wireClockForm(box) {
 function coreForm() {
   const c = model.core;
   const nbs = bsramBlocks(model), pll = pllOf(model);
+  const depths = scopeDepths(model), depth = model.scope?.depth, validDepth = depths.includes(depth);
+  const storage = isVienna(model) ? `
+      <label for="scopeStorage">Память SCOPE</label><div>
+        <select id="scopeStorage" name="scopeStorage"${building ? ' disabled' : ''}>
+          ${validScopeStorage(model) ? '' : '<option selected disabled>Выберите</option>'}
+          ${opts(SCOPE_STORAGE, model.scope.storage)}
+        </select>
+      </div>` : '';
+  const scopeMem = model.scope ? `
+      ${storage}
+      <label for="scopeDepth">${isVienna(model) ? 'Глубина SCOPE' : 'SCOPE'}</label><div>
+        <select id="scopeDepth" name="scopeDepth"${building ? ' disabled' : ''}>
+          ${validDepth ? '' : '<option selected disabled>Выберите</option>'}
+          ${opts(depths.map(d => [d, d]), validDepth ? depth : null)}
+        </select> отсчётов на канал
+        <div class="muted">4 канала × 16 бит${validDepth ? ' · ' + scopeSize(depth) + ' на кадр' : ''}</div>
+        ${validDepth ? `<div class="muted">${scopeBanks(model) === 2 ? '2 буфера' : '1 буфер'} · ${scopeSize(depth * scopeBanks(model))} ${scopeExternal(model) ? 'исходных данных' : 'всего'}</div>` : ''}
+        ${scopeHyperramInfo(model)}
+      </div>
+      ${scopeExternal(model) ? `<div class="full muted">
+        Пакетная запись. После загрузки образа пульт считывает из ПЛИС минимальный делитель
+        и показывает предельную частоту в окне SCOPE.</div>` : isVienna(model) && depth === 4096 ? `<div class="full muted">
+        Два буфера по 4096 отсчётов доступны, если в BSRAM размещены IMEM 16 КиБ и DMEM 8 КиБ.
+        Проверьте, помещается ли прошивка в 16 КиБ.</div>` : ''}` : '';
   const need = Math.max(0, ...Object.values(irqMap(model)).filter(r => r.route === 'plic').map(r => r.n));
   const mem = (k, t) => `<label>${t}</label><div><select name="${k}Type">${opts([['bsram', 'BSRAM'], ['synth', 'синтезированная']], c[k].type)}</select>
       ${c[k].type === 'bsram' ? `<select name="${k}Kb">${opts(MEM_KB.map(v => [v, v + ' кБайт']), c[k].kb)}</select>`
@@ -1804,6 +1890,7 @@ function coreForm() {
       <label>Регистровый файл</label><select name="rfType" ${c.coreType === 'singlecycle' ? 'disabled' : ''}>${opts([['lut', 'LUT (распределённая память)'], ['bsram', 'BSRAM, чтение по спаду (2 блока SDPB)'], ['bsram-edge', 'BSRAM, чтение на фронте D→E (сравнение)']], c.rfType)}</select>
       ${mem('imem', 'IMEM')}
       ${mem('dmem', 'DMEM')}
+      ${scopeMem}
       <label>Отладчик JTAG</label><label class="chk"><input type="checkbox" name="debug"${c.debug ? ' checked' : ''}> ${esc(jtagText())}</label>
       <label>Источников PLIC</label><div><input type="number" name="plicSources" min="1" max="31" value="${c.plicSources}" style="width:64px">
         <span class="muted"> нужно ${need}</span></div>
@@ -1822,6 +1909,13 @@ function wireCoreForm(box) {
   on('mExt', e => { c.mExt = e.checked; });
   on('divBpc', e => { c.divBpc = Number(e.value); });
   on('rfType', e => { c.rfType = e.value; });
+  on('scopeStorage', e => {
+    model.scope.storage = e.value;
+    // Сохраняем глубину при смене памяти, если она доступна в выбранном режиме.
+    const max = scopeDepths(model).at(-1);
+    if (model.scope.depth > max) model.scope.depth = max;
+  });
+  on('scopeDepth', e => { model.scope.depth = Number(e.value); });
   on('debug', e => { c.debug = e.checked; });
   on('plicSources', e => { c.plicSources = Math.max(1, Math.min(31, Number(e.value) || 8)); });
   for (const k of ['imem', 'dmem']) {
@@ -1979,7 +2073,7 @@ function pinsSorted(p) {
 }
 //Порядок разделов в файле
 function ordered(m) {
-  const keys = ['format', 'version', 'board', 'device', 'paths', 'core', 'clock', 'reset', 'periph', 'ioDefaults', 'banks', 'pins', 'firmware', 'build'];
+  const keys = ['format', 'version', 'board', 'device', 'paths', 'core', 'clock', 'reset', 'periph', 'ioDefaults', 'banks', 'pins', 'firmware', 'scope', 'build'];
   const o = {};
   for (const k of keys) if (k in m) o[k] = m[k];
   for (const k of Object.keys(m)) if (!(k in o)) o[k] = m[k];
@@ -2010,6 +2104,11 @@ window.gwsoc = {
     } catch (e) { setStatus('Ошибка чтения файла .gwsoc: ' + e.message, 'err'); }
   },
   getJson() {
+    // Сюда попадают и кнопка «Сохранить», и команда File → Save самого Eclipse.
+    if (model.scope || isVienna(model)) {
+      const error = addressMap(model).issues[0]?.text || (isVienna(model) && scopeError(model));
+      if (error) { setStatus('Сохранение невозможно: ' + error, 'err'); return null; }
+    }
     model.pins = pinsSorted(model.pins);
     model.version = 2;
     if (model.build.placeOption === '') delete model.build.placeOption;
@@ -2033,7 +2132,8 @@ window.gwsoc = {
 
 function doSave() {
   if (!inHost()) { setStatus('Сохранение доступно при запуске из Eclipse', ''); return; }
-  host('save', window.gwsoc.getJson());
+  const json = window.gwsoc.getJson();
+  if (json !== null) host('save', json);
 }
 function doBuild() {
   if (!model || building) return;

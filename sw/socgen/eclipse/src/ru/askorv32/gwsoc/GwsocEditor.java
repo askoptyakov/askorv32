@@ -215,7 +215,8 @@ public class GwsocEditor extends EditorPart {
     @Override
     public void doSave(IProgressMonitor monitor) {
         Object json = browser.evaluate("return gwsoc.getJson();");
-        if (json instanceof String s) writeFile(s);
+        // Если редактор отклонил карту адресов, не закрывать изменённую вкладку.
+        if (!(json instanceof String s && writeFile(s)) && monitor != null) monitor.setCanceled(true);
     }
 
     @Override
