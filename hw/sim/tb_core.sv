@@ -43,7 +43,7 @@ module tb_core;
     parameter bit CORE_TYPE = 0;      //1 - однотактное ядро; 0 - конвейерное (как в top.sv)
     parameter int RF_TYPE   = 0;      //Регистровый файл: 0 - LUT, 1/2 - BSRAM (run_tests.py --rf-bsram 1|2)
     parameter int TIMEOUT   = 200000; //Предельное число тактов ядра на одну программу
-    parameter int IMEM_KB   = 8;      //Размер памяти инструкций: 8/16/32 кБайт (BSRAM_IMEM_SIZE)
+    parameter int IMEM_KB   = 8;      //Размер памяти инструкций: 8/16/32/64 кБайт (BSRAM_IMEM_SIZE)
     parameter int DMEM_KB   = 8;      //Размер памяти данных: 8/16/32 кБайт (BSRAM_DMEM_SIZE)
 
     localparam int          CLUSTER_W   = 2048;        //Слов в кластере (4 блока SP по 2 кБайт)
@@ -163,7 +163,7 @@ module tb_core;
 
     //Icarus Verilog не допускает иерархических ссылок в generate-области других модулей из
     //generate-блоков, поэтому загрузка развёрнута по кластерам, а их число задаётся макросами
-    //TB_IMEM_16K/TB_IMEM_32K и TB_DMEM_16K/TB_DMEM_32K (их вместе с IMEM_KB/DMEM_KB передаёт run_tests.py)
+    //TB_IMEM_16K/32K/64K и TB_DMEM_16K/32K (их вместе с IMEM_KB/DMEM_KB передаёт run_tests.py)
     `define LOAD_LANE(M, IMG, C, J) \
         for (int w = 0; w < CLUSTER_W; w++) \
             M.genblk1.cluster[C].sector[J].bsram.ram_MEM[w*8 +: 8] = IMG[C*CLUSTER_W + w][J*8 +: 8]; \
@@ -228,6 +228,11 @@ module tb_core;
 `endif
 `ifdef TB_IMEM_32K
         `LOAD_CLUSTER(dut.imem, imem_img, 1) `LOAD_CLUSTER(dut.imem, imem_img, 2) `LOAD_CLUSTER(dut.imem, imem_img, 3)
+`endif
+`ifdef TB_IMEM_64K
+        `LOAD_CLUSTER(dut.imem, imem_img, 1) `LOAD_CLUSTER(dut.imem, imem_img, 2) `LOAD_CLUSTER(dut.imem, imem_img, 3)
+        `LOAD_CLUSTER(dut.imem, imem_img, 4) `LOAD_CLUSTER(dut.imem, imem_img, 5)
+        `LOAD_CLUSTER(dut.imem, imem_img, 6) `LOAD_CLUSTER(dut.imem, imem_img, 7)
 `endif
         `LOAD_CLUSTER(dut.dmem, dmem_img, 0)
 `ifdef TB_DMEM_16K

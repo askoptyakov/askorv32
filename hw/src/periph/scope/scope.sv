@@ -10,7 +10,10 @@ module scope #(
     // never stalls. The adapter must accept each row at this interval.
     parameter integer EXTERNAL_DIV = 0,
     // Store preview pairs outside the FPGA, at row 0x10000 and above.
-    parameter bit EXTERNAL_PREVIEW = 0
+    parameter bit EXTERNAL_PREVIEW = 0,
+    // Optional direct-stream qualifier. DIV still enforces the minimum
+    // spacing between accepted samples (also for external memory).
+    parameter bit DIRECT_GATE = 0
 ) (
     input  logic clk, rst,
     input  logic [3:0] Write,
@@ -36,7 +39,8 @@ module scope #(
     input wire ext_valid, ext_pending, ext_error, ext_init,
     output wire ext_bin_write,
     output wire [9:0] ext_bin_addr,
-    output wire [127:0] ext_bin_data
+    output wire [127:0] ext_bin_data,
+    input wire stream_sample
 );
     localparam bit EXT = EXTERNAL_DIV != 0;
     localparam bit PREVIEW = DIRECT && EXT && DEPTH >= 2048;
@@ -173,7 +177,7 @@ module scope #(
     // two samples survive decimation and the initial pretrigger fill.
     logic [15:0] phase;
     logic force_latch, fault_latch;
-    wire tick = active && phase == 0;
+    wire tick = active && phase == 0 && (!DIRECT_GATE || !stream_running || stream_sample);
     always_ff @(posedge clk) begin
         if (rst || stop_req || arm) begin
             phase <= 0;
@@ -181,7 +185,7 @@ module scope #(
             fault_latch <= !rst && arm && fault;
         end else if (active) begin
             if (tick) phase <= capture_div == 0 ? 16'd0 : capture_div - 16'd1;
-            else phase <= phase - 16'd1;
+            else if (phase != 0) phase <= phase - 16'd1;
             if (force_req || update) force_latch <= force_req;
             if (fault || update) fault_latch <= fault;
         end

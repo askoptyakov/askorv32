@@ -74,11 +74,12 @@ test('SCOPE in the Eclipse editor', async t => {
   await page.getByText('CPU', { exact: true }).first().click();
   assert.equal(await depth.count(), 0);
   assert.equal(await storage.count(), 0);
-  assert.doesNotMatch(await map.innerText(), /QSPI2|SCOPE/);
+  assert.doesNotMatch(await map.innerText(), /QSPI2|SCOPE|MPMADC/);
   assert.equal(await page.evaluate(() => 'scope' in JSON.parse(gwsoc.getJson())), false);
   const base = Number((await settings.innerText()).match(/BSRAM: (\d+)/)[1]);
   await load(lab);
   assert.match(await map.innerText(), /0x1B00_0000\s+QSPI2/);
+  assert.match(await map.innerText(), /0x1D00_0000\s+MPMADC/);
   assert.match(await map.innerText(), /0x1E00_0000\s+SCOPE/);
   assert.equal(await depth.inputValue(), '1024');
   assert.equal(await storage.inputValue(), 'bsram');
@@ -126,7 +127,7 @@ test('SCOPE in the Eclipse editor', async t => {
     assert.match(text, /Пакетная запись/);
     assert.match(text, /пульт считывает из ПЛИС минимальный делитель/);
     assert.doesNotMatch(text, /делитель ≥ 160|375 кГц/);
-    assert.doesNotMatch(text, /IMEM 16 КиБ и DMEM 8 КиБ/);
+    assert.doesNotMatch(text, /Второй буфер включается автоматически/);
     await build.click();
     const call = await page.evaluate(() => window.calls.at(-1));
     assert.equal(call[0], 'build');
@@ -144,7 +145,7 @@ test('SCOPE in the Eclipse editor', async t => {
   assert.equal(await depth.inputValue(), '4096');
   assert.deepEqual(await depth.locator('option').allTextContents(), ['512', '1024', '2048', '4096']);
   assert.match(await settings.innerText(), /1 буфер · 32 КиБ всего/);
-  assert.match(await settings.innerText(), /IMEM 16 КиБ и DMEM 8 КиБ/);
+  assert.match(await settings.innerText(), /Второй буфер включается автоматически/);
   await page.locator('[name=imemKb]').selectOption('16');
   assert.match(await settings.innerText(), /2 буфера · 64 КиБ всего/);
   assert.match(await settings.innerText(), /BSRAM: 44 из 46/);
@@ -158,13 +159,14 @@ test('SCOPE in the Eclipse editor', async t => {
   await page.locator('[name=dmemKb]').selectOption('16');
   assert.match(await settings.innerText(), /1 буфер · 32 КиБ всего/);
   await page.locator('[name=dmemType]').selectOption('synth');
-  assert.match(await settings.innerText(), /1 буфер · 32 КиБ всего/);
+  assert.match(await settings.innerText(), /2 буфера · 64 КиБ всего/);
   await load({ ...original, scope: { futureField: 3 } });
   assert.equal(await storage.count(), 0);
-  assert.doesNotMatch(await map.innerText(), /QSPI2/);
+  assert.doesNotMatch(await map.innerText(), /QSPI2|MPMADC/);
   assert.ok((await settings.innerText()).includes(`BSRAM: ${base + 4} из 46`));
   assert.deepEqual(await page.evaluate(() => JSON.parse(gwsoc.getJson()).scope), { depth: 1024, futureField: 3 });
-  for (const field of [{ base: '0x1B000000' }, { base: '0x1E000000' }, { name: 'Scope' }, { name: 'QSPI2' }]) {
+  for (const field of [{ base: '0x1B000000' }, { base: '0x1D000000' }, { base: '0x1E000000' },
+    { name: 'Scope' }, { name: 'QSPI2' }, { name: 'mpmadc' }]) {
     await load({ ...lab, periph: [{ ...lab.periph[0], ...field }, lab.periph[1]] });
     assert.ok(await page.evaluate(() => gwsoc.hasErrors()));
     assert.equal(await page.evaluate(() => gwsoc.getJson()), null);
@@ -172,11 +174,11 @@ test('SCOPE in the Eclipse editor', async t => {
     await build.click();
     assert.deepEqual(await page.evaluate(() => window.calls), []);
   }
-  // Все 12 остальных окон auto доступны. Следующее назначение не должно затереть SCOPE.
-  const blocks = Array.from({ length: 13 }, (_, i) => ({ type: 'gpio', name: 'GPIO' + i, base: 'auto' }));
-  await load({ ...lab, periph: blocks.slice(0, 12) });
+  // Осталось 11 окон для auto. Следующее назначение не должно затереть MPMADC или SCOPE.
+  const blocks = Array.from({ length: 12 }, (_, i) => ({ type: 'gpio', name: 'GPIO' + i, base: 'auto' }));
+  await load({ ...lab, periph: blocks.slice(0, 11) });
   assert.ok(await page.evaluate(() => gwsoc.getJson()));
-  assert.match(await map.innerText(), /0x1D00_0000\s+GPIO11/);
+  assert.match(await map.innerText(), /0x1C00_0000\s+GPIO10/);
   await load({ ...lab, periph: blocks });
   assert.equal(await page.evaluate(() => gwsoc.getJson()), null);
   assert.match(await page.locator('#status').innerText(), /нет свободного окна/);

@@ -7,6 +7,15 @@
  *****************************************************************************************
  */
 
+/* Report the selected IMEM layout to the shared linker script. */
+#if __has_include("firmware_mode.h")
+#include "firmware_mode.h"
+#endif
+#if defined(ASKORV_IMEM64) && ASKORV_IMEM64
+    .globl __askorv_imem64
+    .equ __askorv_imem64, 1
+#endif
+
 	.option arch, +zicsr
 
 	.section .text.init, "ax", @progbits

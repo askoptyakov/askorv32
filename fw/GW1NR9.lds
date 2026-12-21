@@ -14,7 +14,7 @@ _stack_size = 0x800; /* Требуемый объем стека: 2 КБ. Стек лежит сразу над .data/
 
 MEMORY 				 /* Определение типа и размера памяти */
 {
-    IMEM : ORIGIN = 0x00000000, LENGTH = 32K   /* Расположение и ширина памяти инструкций IMEM */
+    IMEM : ORIGIN = 0x00000000, LENGTH = DEFINED(__askorv_imem64) ? 64K : 32K   /* Расположение и ширина памяти инструкций IMEM */
     DMEM : ORIGIN = 0x10000000, LENGTH = 32K   /* Расположение и ширина памяти данных     DMEM */
 }
 
@@ -76,9 +76,9 @@ SECTIONS {			/* Описание секций памяти */
     
 }
 
-/* RTOS scaffold limits shared by TangNano9K and TangPrimer20K.
-   Keep the existing .data load layout and leave bare-metal behavior unchanged. */
-ASSERT(!DEFINED(__askorv_freertos) || SIZEOF(.text) <= 16K,
+/* Legacy projects share a 16 KiB RTOS limit and a 32 KiB IMEM window.
+   For 64 KiB the IMEM region limits code and moves the data image to 0x10000. */
+ASSERT(!DEFINED(__askorv_freertos) || DEFINED(__askorv_imem64) || SIZEOF(.text) <= 16K,
        "FreeRTOS firmware exceeds the common 16 KiB instruction memory limit")
 ASSERT(!DEFINED(__askorv_freertos) || _estack <= ORIGIN(DMEM) + 8K,
        "FreeRTOS data, heap and stacks exceed 8 KiB DMEM")

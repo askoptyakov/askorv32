@@ -125,8 +125,8 @@ def main():
     fstage = BUILD / "feature"
     fstage.mkdir()
     (fstage / "feature.xml").write_text(f'''<?xml version="1.0" encoding="UTF-8"?>
-<feature id="{FEATURE}" label="askoRV32 - FPGA configurator (GW1NR-9)" version="{version}" provider-name="askoRV32">
-   <description>Visual configuration of the askoRV32 FPGA project (GW1NR-LV9QN88P): pins, hardware blocks, rPLL; generates top.sv and riscv.cst and builds the bitstream with Yosys + nextpnr + apicula.</description>
+<feature id="{FEATURE}" label="askoRV32 - FPGA configurator (GW1NR-9, GW2A-18)" version="{version}" provider-name="askoRV32">
+   <description>Configure askoRV32 pins, memory, hardware blocks and clocks for GW1NR-9 or GW2A-18. Generate top.sv and riscv.cst and build the bitstream.</description>
    <requires>
       <import plugin="org.eclipse.ui"/>
       <import plugin="org.eclipse.ui.ide"/>
@@ -167,8 +167,8 @@ def write_p2(repo, v, manifest, bundle_jar, feature_jar):
     reqs = re.search(r"Require-Bundle:(.*?)(?:\n\S|\Z)", manifest, re.S).group(1)
     reqs = [r.strip().split(";")[0] for r in reqs.replace("\n ", "").split(",") if r.strip()]
     name = "askoRV32 - конфигуратор ПЛИС"
-    desc = ("Визуальная настройка проекта ПЛИС askoRV32 (GW1NR-LV9QN88P): выводы, аппаратные блоки, rPLL; "
-            "генерация top.sv и riscv.cst, сборка Yosys + nextpnr + apicula.")
+    desc = ("Настройка выводов, памяти, периферии и rPLL askoRV32 на GW1NR-9 и GW2A-18. "
+            "Генерация top.sv и riscv.cst и сборка конфигурации ПЛИС.")
     fg, fj = FEATURE + ".feature.group", FEATURE + ".feature.jar"
     mf_short = f"Bundle-SymbolicName: {BUNDLE};singleton:=true\nBundle-Version: {v}\n"
     units = [

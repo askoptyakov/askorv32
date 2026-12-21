@@ -1,10 +1,11 @@
 #Для создания исполнительного файла EXE используем строку:
 #pyinstaller --onefile sw/mergetool/mergetool.py
 
+import argparse
+from pathlib import Path
 import re
-from sys import argv
 import sys
-sys.stdout.reconfigure(encoding="utf-8") #Вывод в UTF-8: консоль сборки Eclipse (Java 18+) декодирует вывод как UTF-8
+
 #0.1 Соотносим блоки BSRAM и начальные позиции записи в строке *.fs - по кристаллам (кристалл - из заголовка .fs,
 #строка //Device). Найдено опытным путём: GW1NR-9 - разбор в README.md; GW2A-18 - серией пробных сборок (README.md,
 #раздел «GW2A-18»): раскладка битов внутри блока та же, другие только ряды блоков и их положение в строке.
@@ -29,173 +30,132 @@ bit_loc_pas1 = [139,130,122,113,104,96,88,78,62,52,44,36,27,18,10,1]            
 bit_loc_pas2 = [144,135,127,118,110,101,92,84,66,58,49,40,32,23,14,6]                               #Позиции битов для третьего прохода
 bit_loc_pas3 = [145,136,128,119,111,102,93,85,68,59,50,41,33,24,16,7]                               #Позиции битов для четвертого прохода
 bit_loc_pas = [bit_loc_pas0, bit_loc_pas1, bit_loc_pas2, bit_loc_pas3]                              #Собираем массивы в один лист для дальнейшей работы с ним
-#0.3 Переменые для передачи путей файлов в атрибуты cmd
-inputBin = argv[1]
-inputPosp = argv[2]
-inputFs = argv[3]
-output = argv[4]
 
-#0.4 Переменные объёма памяти инструкций и данных
-imem_bytesize = 0
-dmem_bytesize = 0
-
-#1 Анализируем файл размещения BSRAM в плис *.posp
-with open(inputPosp, "r") as file:                                                   #Открываем *.posp
-    text_data = file.read()
-mem_list = re.findall("[id]mem.*", text_data)                                                         #Ищем место где размещается память инструкций(imem)
-bsram_loc = [[[],[],[],[]],[[],[],[],[]]]
-for string in mem_list:
-    num_list = re.findall('[id]mem|[0-9]+', string)
-    #Наполнение списка позиций BSRAM: [сектор, ряд ('10', '28', '46'), номер блока в ряду]
-    if (num_list[0] == 'imem'):
-        bsram_loc[0][int(num_list[1])].append([num_list[2], num_list[3], num_list[4]])
-    else:
-        bsram_loc[1][int(num_list[1])].append([num_list[2], num_list[3], num_list[4]])
-#Удаление незадействоанных кластеров
-bsram_loc_sort = [[],[]]
-for i, mem in enumerate(bsram_loc):
-        bsram_loc_sort[i] = [element for element in mem if element]
-#Превращаем строковые элементы в числа (ряд остаётся строкой) + сортировка внутри секторов
-for m, mem in enumerate(bsram_loc_sort):
-    for c, cluster in enumerate(mem):
-        for s, sector in enumerate(cluster):
-            for e, element in enumerate(sector):
-                if (e != 1): bsram_loc_sort[m][c][s][e] = int(element)                                      #Откидываем квадратные скобки
-        bsram_loc_sort[m][c].sort()                                                                     #Сортируем строки по порядку расположения BSRAM внутри клсастера
-
-#2 Открываем бинарник mcu
-with open(inputBin, "rb") as file:
-    binary_data = file.read()
-#3 Преобразуем машинный код в 4 строки для BSRAM и заполняем строки до полного обьема
-bsram_mem = [[],[]]
-i = 0
-#Подсчитываем кол-во используемых кластеров
-num_of_imem_clusters = len(bsram_loc_sort[0])
-num_of_dmem_clusters = len(bsram_loc_sort[1])
-#Наполняем массивы памяти BSRAM данными
-for b, byte in enumerate(binary_data):
-    cluster = b//8192
-    if (b < 32768): #Наполнение памяти инструкций
-        #Расчитываем фактический объём занятой памяти инструкций
-        if (byte): imem_bytesize = b + 1
-        if (cluster < num_of_imem_clusters):
-            #Добавляем кластер при наличии данных
-            if not(b%8192): bsram_mem[0].insert(cluster, [[],[],[],[]])
-            #Наполняем сектора данными
-            bsram_mem[0][cluster][i].append(byte)
-            if (i == 3):
-                i = 0
-            else: i = i + 1
-    else:           #Наполнение памяти данных
-        #Расчитываем фактический объём занятой памяти данных
-        if (byte): dmem_bytesize = b - 32768 + 1
-        if (cluster < (num_of_dmem_clusters + 4)):
-            if not(b%8192): bsram_mem[1].insert(cluster-4, [[],[],[],[]])
-            bsram_mem[1][cluster-4][i].append(byte)
-            if (i == 3):
-                i = 0
-            else: i = i + 1
-
-#Дополнение пустых кластеров в памяти данных
-while (len(bsram_mem[1]) < num_of_dmem_clusters):
-    bsram_mem[1].append([[],[],[],[]])
-
-#Дополняем массивы данных нулями до полного объёма BSRAM
-if bsram_mem[0]:
-    for c, cluster in enumerate(bsram_mem[0]):
-        for i in range(4):
-            for j in range(len(bsram_mem[0][c][i]), 2048):                                                            #Дополняем строки до полного объёма блоков BSRAM
-                bsram_mem[0][c][i].append(0)                                                                          #Добавляем в массив
-if bsram_mem[1]:
-    for c, cluster in enumerate(bsram_mem[1]):
-        for i in range(4):
-            for j in range(len(bsram_mem[1][c][i]), 2048):
-                bsram_mem[1][c][i].append(0)
-
-#4 Подменяем нужные фрагменты в файле *.fs
-with open(inputFs, "r") as file:                                                                    #Открываем *.fs и выгрузим все строки отдельно в список
-    conf_data = file.readlines()
-#Кристалл - по заголовку .fs (//Device: GW1NR-9, GW2A-18)
-device = next((l.split(':', 1)[1].strip() for l in conf_data if l.startswith('//Device:')), 'GW1NR-9')
-layout = LAYOUTS['GW2A' if device.startswith('GW2A') else 'GW1N']
-W = layout["width"]
-#Номера строк в раскладке заданы для заголовка из layout["header"] строк комментариев (GW1NR-9: 21 - файл с GAO,
-#есть строка //GAOCRC; без GAO строк 20) - сдвигаем номера на разницу
-header_len = 0
-while conf_data[header_len].startswith('//'): header_len += 1
-for mem in bsram_loc_sort:
-    for cluster in mem:
-        for sector in cluster:
-            if sector[1] not in layout["zones"] or sector[2] >= len(layout["zones"][sector[1]][1]):
-                sys.exit(f"Ошибка! Блока BSRAM R{sector[1]}[{sector[2]}] нет в раскладке кристалла {device}")
-for m, mem in enumerate(bsram_mem):
-    if mem:
-        for c, cluster in enumerate(mem):
-            for bsram_num in range(4):                                                                          #Сначала определим какой блок BSRAM и стартовый адрес записи
-                bsram_zone = bsram_loc_sort[m][c][bsram_num][1]                                                 #Ряд, в котором располагается BSRAM: '10' - R10, '28' - R28, '46' - R46
-                bsram_no   = bsram_loc_sort[m][c][bsram_num][2]                                                 #Номер блока BSRAM в который записываем
-                base_str   = layout["zones"][bsram_zone][0] + header_len - layout["header"]                    #Базовый номер строки для начала записи (последняя строка ряда)
-                base_pos   = layout["zones"][bsram_zone][1][bsram_no]                                          #Базовая позиция символа для начала записи (правый край блока)
-                shift_str = 0                                                                                   #Смещение базового номера строки
-                bsram_str = ['0'] * W                                                                           #Инициализируем список символов строки BSRAM файла *.fs нулевыми символами
-                for i in range(256):                                                                            #Обнуляем все данные в текущем блоке BSRAM
-                    current_str = base_str - i                                                                  #Проходим по всем строкам
-                    first_part_of_str = conf_data[current_str][:base_pos-(W-1)]                                 #Оставляем без измененной первую часть строки
-                    second_part_of_str = ''.join(bsram_str)                                                     #Изменяем вторую часть строки на "0" для дальнейшей обработки
-                    third_part_of_str = conf_data[current_str][base_pos+1:]                                     #Оставляем без измененной третью часть строки
-                    conf_data[current_str] = first_part_of_str + second_part_of_str + third_part_of_str         #Собираем все части строк в одну
-                bit_list0 = []                                                                                  #Младший бит
-                bit_list1 = []                                                                                  #Старший бит
-                bit_list = []                                                                                   #Переменая из двух бит
-                for i, byte in enumerate(bsram_mem[m][c][bsram_num]):                                           #Перебераем файл .bin для создания файла .fs
-                    each2bytes = i%2                                                                            #Каждые два байта
-                    if (each2bytes):                                                                            #Создаём список с битами 2ух байт для записи в строку BSRAM
-                        bit_list1 = [1 if x=='1' else 0 for x in "{:08b}".format(byte)]                         #Упращеная запись условия обернутого в цикл
-                        bit_list = bit_list1 + bit_list0                                                        #Собираем два байта в один лист
-                    else:
-                        bit_list0 = [1 if x=='1' else 0 for x in "{:08b}".format(byte)]                         #Упращеная запись условия обернутого в цикл
-                    if (each2bytes):                                                                            #Расставляем битики данных в одной строке BSRAM
-                        j = i//2                                                                                #Счётчик пар байтов
-                        p = j//256                                                                              #Номер прохода (всего 4 прохода)
-                        if((j % 256) == 0): shift_str = 0                                                       #Осуществляем сброс смещения строки каждые 256 значений
-                        current_str = base_str + shift_str                                                      #Добовляем смещение текущей строки
-                        bsram_str = list(conf_data[current_str][base_pos-(W-1):base_pos+1])                     #Берём за основу строку из файла и заменяем в ней нужные символы
-                        for k, bit in enumerate(bit_list):                                                      #Перебераем массив bit_list
-                            bsram_str[(W-1)-bit_loc_pas[p][k]] = str(bit)                                       #Создаем строку bsram_str из bit_list
-                        #Записываем битики в строку BSRAM выгруженную из файла *.fs
-                        first_part_of_str = conf_data[current_str][:base_pos-(W-1)]                             #Оставляем без измененной первую часть строки
-                        second_part_of_str = ''.join(bsram_str)                                                 #Изменяем вторую часть строки (только в ней хронятся полезные данные)
-                        third_part_of_str = conf_data[current_str][base_pos+1:]                                 #Оставляем без измененной третью часть строки
-                        conf_data[current_str] = first_part_of_str + second_part_of_str + third_part_of_str     #Собираем 3 части строки в одну
-                        match ((j % 256) % 4):                                                                  #Определяем номер строки для следующей записи (всего 4 прохода)
-                            case 0: shift_str = shift_str - 128                                                 #Начальная позиция для первого прохода
-                            case 1: shift_str = shift_str + 64                                                  #Начальная позиция для второго прохода
-                            case 2: shift_str = shift_str - 128                                                 #Начальная позиция для третьего прохода
-                            case 3: shift_str = shift_str + 191                                                 #Начальная позиция для четвертого прохода
-with open(output, "w") as file:                                                                     #Запись данных в новый файл riscv.fs
-    file.writelines(conf_data)
-
-##Подсчёт объёма загрузки памяти##
-print(f'Статиситика используемой памяти ({device}):')
-print('--------------------------------')
-imem_bytesize = imem_bytesize + (4-(imem_bytesize%4))
-if(num_of_imem_clusters):
-    full_imem_bytesize = num_of_imem_clusters * 8192
-    imem_percentsize = imem_bytesize * 100/full_imem_bytesize
-    print("BSRAM ", end='')
-    print("IMEM: {0:5d}/{1:5d} байт({2:1.2f} %)".format(imem_bytesize, full_imem_bytesize, imem_percentsize))
-
-else:
-    print("SYNTH ", end='')
-    print("IMEM: {0:11d} байт".format(imem_bytesize))
+CLUSTER_BYTES = 8192
+# В одном кластере четыре SP. Каждый SP хранит свою байтовую дорожку слова.
+LOCATION = re.compile(
+    r"(?:^|[/.])([id]mem)/(?:cluster\[(\d+)\]\.sector\[(\d+)\]\.bsram|sp_inst_(\d+))"
+    r"\s+PLACE_BSRAM_R(\d+)\[(\d+)\]\s*$"
+)
 
 
-dmem_bytesize = dmem_bytesize + (4-(dmem_bytesize%4))
-if(num_of_dmem_clusters):
-    full_dmem_bytesize = num_of_dmem_clusters * 8192
-    dmem_percentsize = dmem_bytesize * 100/full_dmem_bytesize
-    print("BSRAM ", end='')
-    print("DMEM: {0:5d}/{1:5d} байт({2:3.2f} %)".format(dmem_bytesize, full_dmem_bytesize, dmem_percentsize))
-else:
-    print("SYNTH ", end='')
-    print("DMEM: {0:11d} байт".format(dmem_bytesize))
+def placements(text):
+    """Получить IMEM и DMEM в логическом порядке. Не уплотнять пропуски."""
+    banks = {"imem": {}, "dmem": {}}
+    occupied = set()
+    for line in text.splitlines():
+        if "PLACE_BSRAM_" not in line:
+            continue
+        match = LOCATION.search(line.strip())
+        if not match:
+            if re.search(r"(?:^|[/.])[id]mem/", line.strip()):
+                raise ValueError(f"неизвестный формат блока памяти в .posp: {line}")
+            continue
+        bank, cluster, lane, legacy, row, number = match.groups()
+        key = (int(cluster or 0), int(lane or legacy))
+        loc = (row, int(number))
+        if key in banks[bank] or loc in occupied:
+            raise ValueError(f"повтор логического или физического блока в .posp: {line}")
+        occupied.add(loc)
+        banks[bank][key] = loc
+
+    result = []
+    for name, entries in banks.items():
+        count = len(entries) // 4
+        allowed = (0, 1, 2, 4, 8) if name == "imem" else (0, 1, 2, 4)
+        if count not in allowed or set(entries) != {(c, b) for c in range(count) for b in range(4)}:
+            raise ValueError(f"{name.upper()}: неполная или неверная карта кластеров .posp")
+        result.append([[entries[c, b] for b in range(4)] for c in range(count)])
+    return result
+
+
+def pack(binary, locations, imem_kb=None):
+    """Разделить образ по LMA линкера, затем учесть физический объём каждой памяти."""
+    actual_kb = len(locations[0]) * (CLUSTER_BYTES // 1024)
+    if imem_kb is not None and actual_kb != imem_kb:
+        raise ValueError(f"IMEM: в .posp {actual_kb} КиБ BSRAM, ожидалось {imem_kb} КиБ")
+    # Для IMEM 8/16/32 КиБ линкер оставляет окно кода в 32 КиБ.
+    # В профиле 64 КиБ диапазон 0x8000..0xffff также принадлежит IMEM.
+    data_at = 0x10000 if actual_kb == 64 else 0x8000
+    memories = []
+    for name, slots, data in zip(("IMEM", "DMEM"), locations, (binary[:data_at], binary[data_at:])):
+        capacity = len(slots) * CLUSTER_BYTES
+        used = (len(data.rstrip(b"\0")) + 3) & ~3
+        if capacity and used > capacity:
+            raise ValueError(f"{name}: образ занимает {used} байт, доступно {capacity} байт BSRAM")
+        # Заполняем даже полностью пустые кластеры, чтобы в них не осталась
+        # прошивка из исходного .fs при повторной сборке с коротким .bin.
+        memories.append((data[:capacity].ljust(capacity, b"\0"), used))
+    return memories
+
+
+def write_sector(lines, base, right, width, data):
+    """2048 байт одного SP. Пары хранятся в четырёх проходах по 256 строк."""
+    left = right - width + 1
+    for i in range(256):
+        # Порядок смещений строк Gowin: 0, 128, 64, 192, 1, 129, 65, 193, ...
+        row = base - ((i & 1) * 128 + (i & 2) * 32 + (i >> 2))
+        bits = ["0"] * width
+        for p, positions in enumerate(bit_loc_pas):
+            offset = 2 * (256 * p + i)
+            word = data[offset] | (data[offset+1] << 8)
+            for column, digit in zip(positions, f"{word:016b}"):
+                bits[width - 1 - column] = digit
+        line = lines[row]
+        if len(line.rstrip("\n")) <= right:
+            raise ValueError(f"слишком короткая строка {row+1} в .fs")
+        lines[row] = line[:left] + "".join(bits) + line[right+1:]
+
+
+def merge(binary, posp, fs, output, imem_kb=None):
+    locations = placements(posp.read_text(encoding="utf-8-sig"))
+    memories = pack(binary.read_bytes(), locations, imem_kb)
+    with fs.open("r", encoding="utf-8") as file:
+        lines = file.readlines()
+    device = next((s.split(":", 1)[1].strip() for s in lines if s.startswith("//Device:")), "GW1NR-9")
+    layout = LAYOUTS["GW2A" if device.startswith("GW2A") else "GW1N"]
+    header = 0
+    while header < len(lines) and lines[header].startswith("//"):
+        header += 1
+    # У GW1N таблица рассчитана с 21 строкой заголовка, у GW2A без него.
+    for slots, (data, _) in zip(locations, memories):
+        for c, cluster in enumerate(slots):
+            start = c * CLUSTER_BYTES
+            for lane, (row, index) in enumerate(cluster):
+                if row not in layout["zones"] or index >= len(layout["zones"][row][1]):
+                    raise ValueError(f"блока BSRAM R{row}[{index}] нет в раскладке кристалла {device}")
+                base, edges = layout["zones"][row]
+                base += header - layout["header"]
+                if base >= len(lines) or base - 255 < header:
+                    raise ValueError(f"нет строк для ряда R{row} в .fs")
+                write_sector(lines, base, edges[index], layout["width"],
+                             data[start+lane:start+CLUSTER_BYTES:4])
+
+    with output.open("w", encoding="utf-8") as file:
+        file.writelines(lines)
+    print(f"Статистика используемой памяти ({device}):")
+    print("--------------------------------")
+    for name, (data, used) in zip(("IMEM", "DMEM"), memories):
+        if data:
+            print(f"BSRAM {name}: {used:5d}/{len(data):5d} байт({used*100/len(data):.2f} %)")
+        else:
+            print(f"SYNTH {name}: {used:11d} байт")
+
+
+def main():
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8")
+    parser = argparse.ArgumentParser(description="Загрузка IMEM и DMEM askoRV32 в конфигурацию Gowin")
+    for arg in ("binary", "posp", "fs", "output"):
+        parser.add_argument(arg, type=Path)
+    parser.add_argument("--imem-kb", type=int, choices=(8, 16, 32, 64),
+                        help="проверить объём IMEM в .posp по конфигурации проекта")
+    args = parser.parse_args()
+    try:
+        merge(args.binary, args.posp, args.fs, args.output, args.imem_kb)
+    except (OSError, ValueError) as err:
+        parser.exit(1, f"Ошибка MergeTool: {err}\n")
+
+
+if __name__ == "__main__":
+    main()

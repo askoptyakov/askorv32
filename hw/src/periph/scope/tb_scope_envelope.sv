@@ -20,7 +20,7 @@ module tb_scope_envelope #(parameter integer D=2048);
     wire [127:0] ext_bin_data;
     scope #(.DIRECT(1),.DOUBLE_BUFFER(1),.EXTERNAL_DIV(2),.DEPTH(D)) dut (
         .tap0(),.tap1(),.fault_sw(),.ext_write(),.ext_flush(),.ext_waddr(),.ext_raddr(),.ext_wdata(),
-        .ext_rdata(64'b0),.ext_valid(1'b0),.ext_pending(1'b0),.ext_error(1'b0),.ext_init(1'b1),.*);
+        .ext_rdata(64'b0),.ext_valid(1'b0),.ext_pending(1'b0),.ext_error(1'b0),.ext_init(1'b1),.stream_sample(1'b1),.*);
     always @(posedge clk) if (!rst && ext_read) $fatal(1,"preview used external bus");
     always @(posedge clk) if (!rst && {ext_bin_write,ext_bin_addr,ext_bin_data} !== 139'b0)
         $fatal(1,"internal preview drove external bin bus");

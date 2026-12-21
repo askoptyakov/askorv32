@@ -7,8 +7,7 @@
 //#2 MEMORY_TYPE #
 `define BSRAM_MEM        1
 `define SYNTH_MEM        0
-//DSECRIPTION:
-//1) Максимальная суммарная память BSRAM_IMEM_SIZE + BSRAM_DMEM_SIZE = 48кБ.
+//Ёмкость ограничена числом BSRAM кристалла. IMEM 64 + DMEM 8 КиБ занимают 36 блоков GW2A.
 //==============================================================================================
 
 //==============================================================================================
@@ -33,7 +32,7 @@ module cpu #(parameter bit CORE_TYPE       =    `PIPELINE_CORE,
              parameter int RF_TYPE         =                 0, //Регистровый файл: 0 - LUT; BSRAM (2 блока SDPB, конвейер): 1 - чтение на фронте D->E, 2 - по спаду в D
                 //Настройки памяти инструкций
              parameter bit IMEM_TYPE       =        `BSRAM_MEM,
-             parameter int BSRAM_IMEM_SIZE =                 8, //кБайт (поддерживаемые значения 8/16/32)
+             parameter int BSRAM_IMEM_SIZE =                 8, //кБайт (поддерживаемые значения 8/16/32/64)
              parameter int SYNTH_IMEM_SIZE =               256, //слов по 4 Байт
              parameter     IMEM_INIT_FILE  =  "mem_init/i.mem",
                 //Настройки памяти данных (однотактному ядру с BSRAM нужна схема тактирования на 3 такта)

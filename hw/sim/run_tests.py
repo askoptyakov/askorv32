@@ -108,7 +108,7 @@ def parse_names(blob):
     return names
 
 
-def build_program(name, prefix, imem_kb=8, text_base=0):
+def build_program(name, prefix, imem_kb=8, text_base=0, boot=False):
     out = BUILD_DIR / name
     out.mkdir(parents=True, exist_ok=True)
     elf = out / f"{name}.elf"
@@ -132,9 +132,15 @@ def build_program(name, prefix, imem_kb=8, text_base=0):
             return None, f"{label}: {len(blob)} байт больше {size}"
     (out / "imem.hex").write_text(to_hex_words(imem))
     (out / "dmem.hex").write_text(to_hex_words(dmem))
-    #Образ для загрузки из SPI-флеш (--boot): байты в hex, по одному в строке (модель флеш читает $readmemh)
-    segs = [(0x0000_0000, imem)] + ([(0x1000_0000, dmem)] if dmem else [])
-    (out / "flash.hex").write_text("".join(f"{b:02x}\n" for b in bootimage.build(segs)))
+    # У загрузчика предел 64 КиБ на весь образ. Прямая инициализация
+    # BSRAM не обязана оставлять место под заголовки и DMEM в этом окне.
+    if boot:
+        segs = [(0x0000_0000, imem)] + ([(0x1000_0000, dmem)] if dmem else [])
+        try:
+            image = bootimage.build(segs)
+        except bootimage.ImageError as exc:
+            return None, str(exc)
+        (out / "flash.hex").write_text("".join(f"{b:02x}\n" for b in image))
     names = parse_names((out / "names.bin").read_bytes())
     #Программа для сценария отладки: адреса меток и параметры запуска
     extra = []
@@ -192,7 +198,7 @@ def main():
     ap.add_argument("--rf-garbage", action="store_true",
                     help="регистры x1..x31 при старте - мусор, как на плате (по умолчанию нули)")
     ap.add_argument("--gen", action="store_true", help="перегенерировать tests/rv32i/*.S")
-    ap.add_argument("--imem-kb", type=int, choices=[8, 16, 32], default=8,
+    ap.add_argument("--imem-kb", type=int, choices=[8, 16, 32, 64], default=8,
                     help="размер памяти инструкций BSRAM (как BSRAM_IMEM_SIZE в top.sv)")
     ap.add_argument("--text-base", type=lambda x: int(x, 0), default=0,
                     help="адрес начала кода тестов, например 0x1f00 - код пересекает границу кластеров BSRAM")
@@ -222,7 +228,7 @@ def main():
     # 1. Сборка программ
     progs = {}
     with ThreadPoolExecutor(a.jobs) as ex:
-        for name, (info, err) in zip(names, ex.map(lambda n: build_program(n, prefix, a.imem_kb, a.text_base), names)):
+        for name, (info, err) in zip(names, ex.map(lambda n: build_program(n, prefix, a.imem_kb, a.text_base, a.boot), names)):
             if err:
                 sys.exit(f"Ошибка сборки {name}.S:\n{err}")
             progs[name] = info

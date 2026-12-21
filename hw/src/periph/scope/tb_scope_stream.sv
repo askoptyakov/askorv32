@@ -24,7 +24,7 @@ module tb_scope_stream #(parameter integer D = 16, parameter bit DB = 1);
     scope #(.DIRECT(1), .DOUBLE_BUFFER(DB), .DEPTH(D)) dut (
         .ext_write(),.ext_read(),.ext_flush(),.ext_waddr(),.ext_raddr(),.ext_wdata(),
         .ext_bin_write(),.ext_bin_addr(),.ext_bin_data(),
-        .ext_rdata(64'b0),.ext_valid(1'b0),.ext_pending(1'b0),.ext_error(1'b0),.ext_init(1'b1),.*);
+        .ext_rdata(64'b0),.ext_valid(1'b0),.ext_pending(1'b0),.ext_error(1'b0),.ext_init(1'b1),.stream_sample(1'b1),.*);
 
     task automatic begin_stream(input int stride, pre, trig);
         stream_div = stride;

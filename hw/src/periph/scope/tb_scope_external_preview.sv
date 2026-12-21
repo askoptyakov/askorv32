@@ -21,7 +21,7 @@ module tb_scope_external_preview #(parameter integer D=2048, parameter bit DB=1)
     wire [63:0] ext_wdata, stream_data;
     scope #(.DIRECT(1),.DOUBLE_BUFFER(DB),.EXTERNAL_DIV(2),.DEPTH(D),
             .EXTERNAL_PREVIEW(1)) dut (
-        .tap0(),.tap1(),.fault_sw(),.ext_error(1'b0),.ext_init(1'b1),.*);
+        .tap0(),.tap1(),.fault_sw(),.ext_error(1'b0),.ext_init(1'b1),.stream_sample(1'b1),.*);
 
     logic [63:0] rows [0:2*D-1], preview_rows [0:2047];
     logic [63:0] lo, hi;

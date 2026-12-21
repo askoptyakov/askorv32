@@ -135,7 +135,7 @@ const UART_PARITY = { none: 'нет', even: 'чётность (even)', odd: 'н�
 const FIFO_DEPTHS = [8, 16, 32];
 const FLASH_MB = [1, 2, 4, 8, 16];
 const BOOT_REGION = 0x10000;   //Область образа программы во флеш: 64 кБайт (как в socgen.py)
-const MEM_KB = [8, 16, 32];
+const MEM_KB = { imem: [8, 16, 32, 64], dmem: [8, 16, 32] };
 const SCOPE_DEPTHS = [512, 1024, 2048, 4096];
 const HYPERRAM_DEPTHS = [...SCOPE_DEPTHS, 8192, 16384, 32768];
 const SCOPE_STORAGE = [['bsram', 'BSRAM'], ['hyperram', 'HyperRAM · U10']];
@@ -167,12 +167,10 @@ function scopeError(m) {
     return `SCOPE: выберите число отсчётов на канал (${scopeDepths(m).join(', ')})`;
   return '';
 }
-// Согласовано с генератором Lab4. Два банка по 4096 занимают 32 из 46 блоков GW2A-18.
+// Lab4 сохраняет глубину кадра и включает второй банк, если он помещается целиком.
 function scopeBanks(m) {
   if (!isVienna(m)) return 1;
-  const { imem, dmem } = m.core;
-  if (scopeExternal(m) || m.scope.depth <= 2048) return 2;
-  return imem.type === 'bsram' && imem.kb === 16 && dmem.type === 'bsram' && dmem.kb === 8 ? 2 : 1;
+  return scopeExternal(m) || baseBsramBlocks(m) + 2 * m.scope.depth / 256 <= BSRAM_TOTAL ? 2 : 1;
 }
 function scopeBsramBlocks(m) {
   // В профиле Lab4 на 32 768 точек два блока SDPB образуют 64-битную очередь RAW.
@@ -277,6 +275,22 @@ function normalize(m) {
 
 const insts = (m, type) => m.periph.filter(i => !type || i.type === type);
 const instByName = name => model.periph.find(i => i.name === name);
+// Эти порты добавляет генератор Lab4. Не записываем их повторно в periph или pins.
+function boardPins(m, reservePairs = true) {
+  const pins = new Map();
+  if (!isVienna(m)) return pins;
+  const add = (name, list) => list.split(' ').forEach(pin => pins.set(pin, name));
+  add('MPMADC', 'N1 L8 P11 M14 K13 F13 L1 N8 T11 N16 L14 H13 M1 M8 R11 N14 K14 G13 A15 F9 E10 C8 D10 D7 A9 C7');
+  add('QSPI2', 'L10 M9 R10 P10');
+  if (insts(m, 'qspi3').length) add('QSPI3', 'H1 J2');
+  if (scopeExternal(m)) {
+    add('U10', 'G5 F5 F4 F3 E2 C1 E1 B3 H4 G1 H2 J1');
+    if (reservePairs) pins.set('J3', 'U10 CK#'); // Пара OSER8, отдельного порта нет.
+  }
+  return pins;
+}
+const pllBlocks = m => 1 + Number(isVienna(m)) + Number(scopeExternal(m))
+  + Number(insts(m, 'adc121').some(i => Number(i.clkMHz) > 0));
 const hdl = inst => inst.name.toLowerCase();                 //Имя экземпляра в top.sv и префикс его сигналов шины
 const firstOfType = (m, inst) => insts(m, inst.type)[0] === inst;
 const instColor = inst => CATS[TYPES[inst.type].cat].color;
@@ -451,10 +465,23 @@ function flashInfo(m, f) {
 const hex6 = v => '0x' + (v >>> 0).toString(16).toUpperCase().padStart(6, '0');
 //Регистровый файл на BSRAM (как rf_bsram в socgen.py): только у конвейерного ядра
 const rfBsram = m => (m.core.rfType === 'bsram' || m.core.rfType === 'bsram-edge') && m.core.coreType !== 'singlecycle';
-function bsramBlocks(m) {
-  let used = scopeBsramBlocks(m);
+function baseBsramBlocks(m) {
+  let used = 0;
   for (const k of ['imem', 'dmem']) if (m.core[k].type === 'bsram') used += Math.floor(Number(m.core[k].kb) / 2);
   return used + insts(m, 'tm1638').length + (rfBsram(m) ? 2 : 0);
+}
+const bsramBlocks = m => baseBsramBlocks(m) + scopeBsramBlocks(m);
+function memoryError(m) {
+  for (const [k, sizes] of Object.entries(MEM_KB))
+    if (m.core[k].type === 'bsram' && !sizes.includes(Number(m.core[k].kb)))
+      return `${k.toUpperCase()} в BSRAM допускает ${sizes.join(', ')} КиБ`;
+  const { imem } = m.core;
+  if (imem.type === 'bsram' && Number(imem.kb) === 64 && !DEV.family.startsWith('GW2A-18'))
+    return 'IMEM 64 КиБ доступна только на GW2A-18';
+  const nbs = bsramBlocks(m);
+  if (nbs > BSRAM_TOTAL)
+    return `BSRAM: нужно ${nbs} блоков, в ПЛИС ${BSRAM_TOTAL} - уменьшите IMEM/DMEM${scopeBsramBlocks(m) ? ' или глубину SCOPE' : ''}`;
+  return '';
 }
 const irqText = r => !r ? 'не подключено' : r.route === 'plic' ? `PLIC ${r.n}` : `LI${r.n}`;
 //Стандарт вывода: свои настройки вывода, иначе банка, иначе общие
@@ -480,7 +507,9 @@ function addressMap(m) {
   // Генератор платы добавляет эти устройства перед распределением окон auto.
   // В periph файла .gwsoc их не дублируем.
   const board = [];
-  if (isVienna(m)) board.push({ name: 'QSPI2', slot: 0x1B, note: 'параметры Flash' });
+  if (isVienna(m)) board.push(
+    { name: 'QSPI2', slot: 0x1B, note: 'параметры Flash' },
+    { name: 'MPMADC', slot: 0x1D, note: '22 входа АЦП' });
   if (m.scope) board.push({ name: 'SCOPE', slot: 0x1E, note: 'осциллограф' });
   const rows = FIXED_REGIONS.concat(board).map(r => ({ ...r, color: 'var(--c-sys)', fixed: true }));
   const taken = new Map(rows.map(r => [r.slot, r.name]));
@@ -576,12 +605,14 @@ function validate(m) {
   }
 
   const sigs = signals(m);
+  const fixedPins = boardPins(m);
   const byPin = new Map();
   for (const s of sigs) {
     const instName = s.inst ? s.inst.name : (s.id === 'clk' || s.id === 'rst' ? 'clock' : null);
     if (s.pin == null) { out.push({ lvl: 'err', text: `${s.name}: вывод не назначен`, inst: instName }); continue; }
     if (!PIN[s.pin] || PIN[s.pin].type !== 'io') { out.push({ lvl: 'err', text: `${s.name}: вывод ${s.pin} не является I/O`, pin: s.pin }); continue; }
     if (m.core.debug && JTAG_PINS[s.pin]) out.push({ lvl: 'err', text: `${s.name}: вывод ${s.pin} занят JTAG (${JTAG_PINS[s.pin]})`, pin: s.pin });
+    if (fixedPins.has(s.pin)) out.push({ lvl: 'err', text: `${s.name}: вывод ${s.pin} занят ${fixedPins.get(s.pin)}`, pin: s.pin, conflict: true });
     if (!byPin.has(s.pin)) byPin.set(s.pin, []);
     byPin.get(s.pin).push(s);
   }
@@ -645,8 +676,6 @@ function validate(m) {
   //Ядро и прерывания
   const c = m.core;
   if (![1, 2, 4].includes(Number(c.divBpc))) out.push({ lvl: 'err', text: 'Ядро: бит частного за такт - 1, 2 или 4', inst: 'core' });
-  for (const k of ['imem', 'dmem'])
-    if (c[k].type === 'bsram' && !MEM_KB.includes(Number(c[k].kb))) out.push({ lvl: 'err', text: `Ядро: ${k.toUpperCase()} в BSRAM - 8, 16 или 32 кБайт`, inst: 'core' });
   const nsrc = Number(c.plicSources);
   if (!(nsrc >= 1 && nsrc <= 31)) out.push({ lvl: 'err', text: 'Ядро: источников PLIC 1..31', inst: 'core' });
   const irqs = Object.values(irqMap(m));
@@ -654,10 +683,10 @@ function validate(m) {
   if (usedPlic.length && Math.max(...usedPlic) > nsrc)
     out.push({ lvl: 'err', text: `PLIC: устройствам нужно ${Math.max(...usedPlic)} источников, а в ядре ${nsrc} - увеличьте число источников PLIC`, inst: 'core' });
   if (irqs.filter(r => r.route === 'local').length > 16) out.push({ lvl: 'err', text: 'Локальных линий прерываний всего 16' });
-  const error = scopeError(m);
+  const error = scopeError(m) || memoryError(m);
   if (error) out.push({ lvl: 'err', text: error, inst: 'core' });
-  const nbs = bsramBlocks(m);
-  if (nbs > BSRAM_TOTAL) out.push({ lvl: 'err', text: `BSRAM: нужно ${nbs} блоков, в ПЛИС ${BSRAM_TOTAL} - уменьшите IMEM/DMEM${scopeBsramBlocks(m) ? ' или глубину SCOPE' : ''}`, inst: 'core' });
+  if (isVienna(m) && (Number(m.clock.xtalMHz) !== 27 || c.coreType !== 'pipeline' || sysclkHz(m) !== 60000000))
+    out.push({ lvl: 'err', text: 'АЦП MPM требует входа 27 МГц и конвейерного ядра 60 МГц', inst: 'clock' });
   if (!c.mExt) out.push({ lvl: 'warn', text: 'Ядро без расширения M: в настройках проекта Eclipse замените -march=rv32im_zicsr на rv32i_zicsr', inst: 'core' });
 
   //Устройства
@@ -671,6 +700,8 @@ function validate(m) {
       if (!FLASH_MB.includes(Number(inst.sizeMB))) out.push({ lvl: 'err', text: `${inst.name}: объём флеш 1, 2, 4, 8 или 16 МБайт`, inst: inst.name });
       if (!(fi.div >= 0 && fi.div <= 255)) out.push({ lvl: 'err', text: `${inst.name}: делитель SCK 0..255`, inst: inst.name });
       if (fi.boot) {
+        if (c.imem.type === 'bsram' ? Number(c.imem.kb) === 64 : Number(c.imem.synthWords) === 16384)
+          out.push({ lvl: 'warn', text: `${inst.name}: SPI-загрузчик принимает до 64 КиБ вместе с данными и заголовками сегментов`, inst: inst.name });
         const ba = parseBase(inst.bootAddr);
         if (Number.isNaN(ba) || (ba || 0) % BOOT_REGION) out.push({ lvl: 'err', text: `${inst.name}: адрес образа программы кратен 0x10000 (64 кБайт)`, inst: inst.name });
         else if (fi.bootAddr + BOOT_REGION > fi.size) out.push({ lvl: 'err', text: `${inst.name}: адрес образа ${hex6(fi.bootAddr)} вне флеш (${inst.sizeMB} МБайт)`, inst: inst.name });
@@ -845,7 +876,8 @@ function drawChip(svg, v) {
     el('text', { class: 'chip-title', x: G.o + G.body / 2, y: G.o + G.body / 2 - 6 }, svg, DEV.title);
     el('text', { class: 'chip-sub', x: G.o + G.body / 2, y: G.o + G.body / 2 + 14 }, svg, `вид сверху · ${DEV.pins.length} выводов`);
   }
-  for (const p of DEV.pins) drawPin(svg, p, sigByPin.get(p.n) || [], conflictPins.has(p.n));
+  const fixed = boardPins(model);
+  for (const p of DEV.pins) drawPin(svg, p, sigByPin.get(p.n) || [], conflictPins.has(p.n), fixed.get(p.n));
 }
 
 //Шарик BGA: кружок цвета банка, внутри - имя шарика и имя цепи (коротко), кольцо цвета блока - вывод занят
@@ -867,13 +899,13 @@ function drawBall(gp, p, g, sigs, conflict, net, jtag) {
   return { lab, hitEl };
 }
 
-function drawPin(svg, p, sigs, conflict) {
+function drawPin(svg, p, sigs, conflict, fixed) {
   const g = pinGeom(p.n);
-  const net = netOf(model, p.n);
+  const net = fixed || netOf(model, p.n);
   const jtag = model.core.debug && JTAG_PINS[p.n];
   const cls = ['pin'];
   if (p.type !== 'io') cls.push('power');
-  else if (jtag && !sigs.length) cls.push('jtag');
+  else if ((jtag || fixed) && !sigs.length) cls.push('jtag');
   sigs.forEach(s => cls.push('b-' + (s.inst ? s.inst.name : 'sys')));
   if (sigs.length) cls.push('used');
   if (net) cls.push('labeled');
@@ -881,6 +913,7 @@ function drawPin(svg, p, sigs, conflict) {
   const gp = el('g', { class: cls.join(' '), 'data-pin': p.n }, svg);
   if (G.array) {
     const { lab, hitEl } = drawBall(gp, p, g, sigs, conflict, net, jtag);
+    if (fixed && !sigs.length) { el('title', {}, gp, `Вывод ${p.n} занят ${fixed}`); return; }
     pinEvents(gp, p, sigs, net, lab, hitEl);
     return;
   }
@@ -954,7 +987,7 @@ function pinUnder(e) {
   const g = t && t.closest && t.closest('#chip .pin');
   return g ? pinv(g.dataset.pin) : null;
 }
-const canDrop = n => PIN[n] && PIN[n].type === 'io' && !(model.core.debug && JTAG_PINS[n]);
+const canDrop = n => PIN[n] && PIN[n].type === 'io' && !(model.core.debug && JTAG_PINS[n]) && !boardPins(model).has(n);
 function startPinDrag(e, from) {
   if (e.button !== 0) return;
   drag = { from, x: e.clientX, y: e.clientY, on: false, line: null, label: null, over: null };
@@ -1292,14 +1325,15 @@ function renderResources() {
   const box = document.getElementById('res');
   const r = (lastRes && lastRes.items) || {};
   const when = lastRes ? `по сборке ${lastRes.time} (${lastRes.toolchain === 'apicula' ? 'apicula' : 'Gowin EDA'})` : '';
-  const ioUsed = signals(model).filter(s => s.pin != null).length + (model.core.debug ? 4 : 0);
+  const assigned = signals(model).filter(s => s.pin != null).map(s => s.pin);
+  const ioUsed = new Set([...assigned, ...boardPins(model, false).keys()]).size + (model.core.debug ? 4 : 0);
   const items = [
     { k: 'lut', name: 'Логические ячейки (LUT4, ALU, ROM16)', v: r.lut, src: when },
     { k: 'reg', name: 'Регистры (триггеры)', v: r.reg, src: when },
     { k: 'bsram', name: 'Блоки памяти BSRAM (2 кБайт каждый): IMEM, DMEM, регистры, шрифты TM1638' + (scopeBsramBlocks(model) ? ', SCOPE' : ''), v: [bsramBlocks(model), BSRAM_TOTAL], src: 'по конфигурации' },
     { k: 'dsp', name: 'Блоки DSP (умножители MULT18X18)', v: r.dsp, src: when },
     { k: 'io', name: 'Выводы I/O (с выводами JTAG отладчика)', v: [ioUsed, DEV.resources.io], src: 'по конфигурации' },
-    { k: 'pll', name: 'Блоки rPLL', v: [1, DEV.resources.pll], src: 'по конфигурации' },
+    { k: 'pll', name: 'Блоки rPLL', v: [pllBlocks(model), DEV.resources.pll], src: 'по конфигурации' },
   ];
   let h = items.map(it => {
     const has = Array.isArray(it.v) && it.v[1] > 0;
@@ -1334,7 +1368,7 @@ function setBuilding(on) {
   b.disabled = on;
   b.classList.toggle('busy', on);
   document.getElementById('rtosMode').disabled = on;
-  document.querySelectorAll('[name=scopeDepth], [name=scopeStorage]').forEach(e => { e.disabled = on; });
+  document.querySelectorAll('[name=scopeDepth], [name=scopeStorage], [name=imemKb], [name=dmemKb]').forEach(e => { e.disabled = on; });
   document.getElementById('prog').hidden = !on;
   document.getElementById('res').hidden = on;
   clearInterval(buildTimer);
@@ -1415,7 +1449,7 @@ document.getElementById('dlg').addEventListener('close', () => {
 
 //Список выводов для выбора: занятые подписаны, выводы JTAG при отладчике недоступны
 function pinOptions(selected, forSigId, freeFirst) {
-  const owner = new Map();
+  const fixed = boardPins(model), owner = new Map(fixed);
   signals(model).forEach(s => { if (s.pin != null && s.id !== forSigId) owner.set(s.pin, s.name); });
   const list = freeFirst ? [...IO_PINS].sort((a, b) => (owner.has(a) - owner.has(b)) || pinCmp(a, b)) : IO_PINS;
   let h = `<option value="">— не подключён —</option>`;
@@ -1424,7 +1458,7 @@ function pinOptions(selected, forSigId, freeFirst) {
     const jt = model.core.debug && JTAG_PINS[n];
     const who = owner.get(n), net = netOf(model, n);
     const lbl = `${n} · ${p.name} · банк ${p.bank}${p.cfg ? ' · ' + p.cfg : ''}${jt ? ' (JTAG)' : ''}${who ? '  ← ' + who : net ? '  «' + net + '»' : ''}`;
-    h += `<option value="${n}"${n === selected ? ' selected' : ''}${jt ? ' disabled' : ''}>${esc(lbl)}</option>`;
+    h += `<option value="${n}"${n === selected ? ' selected' : ''}${jt || fixed.has(n) ? ' disabled' : ''}>${esc(lbl)}</option>`;
   }
   return h;
 }
@@ -1876,12 +1910,19 @@ function coreForm() {
       </div>
       ${scopeExternal(model) ? `<div class="full muted">
         Пакетная запись. После загрузки образа пульт считывает из ПЛИС минимальный делитель
-        и показывает предельную частоту в окне SCOPE.</div>` : isVienna(model) && depth === 4096 ? `<div class="full muted">
-        Два буфера по 4096 отсчётов доступны, если в BSRAM размещены IMEM 16 КиБ и DMEM 8 КиБ.
-        Проверьте, помещается ли прошивка в 16 КиБ.</div>` : ''}` : '';
+        и показывает предельную частоту в окне SCOPE.</div>` : isVienna(model) && validDepth ? `<div class="full muted">
+        На один буфер требуется ${depth / 256} бл. BSRAM. Второй буфер включается автоматически, если хватает памяти.</div>` : ''}` : '';
   const need = Math.max(0, ...Object.values(irqMap(model)).filter(r => r.route === 'plic').map(r => r.n));
+  const limit64 = memoryError({ ...model, core: { ...c, imem: { ...c.imem, type: 'bsram', kb: 64 } } });
+  function memOptions(k) {
+    const sizes = MEM_KB[k].filter(v => v !== 64 || !limit64);
+    // Сохраняем видимым недопустимое значение старого проекта до явного выбора пользователя.
+    const kb = Number(c[k].kb);
+    const invalid = sizes.includes(kb) ? '' : `<option value="${kb}" selected disabled>${kb} КиБ (недоступно)</option>`;
+    return invalid + opts(sizes.map(v => [v, v + ' КиБ']), kb);
+  }
   const mem = (k, t) => `<label>${t}</label><div><select name="${k}Type">${opts([['bsram', 'BSRAM'], ['synth', 'синтезированная']], c[k].type)}</select>
-      ${c[k].type === 'bsram' ? `<select name="${k}Kb">${opts(MEM_KB.map(v => [v, v + ' кБайт']), c[k].kb)}</select>`
+      ${c[k].type === 'bsram' ? `<select name="${k}Kb"${building ? ' disabled' : ''}>${memOptions(k)}</select>`
         : `<input type="number" name="${k}Words" min="16" max="4096" value="${c[k].synthWords}" style="width:70px"> слов`}</div>`;
   return panelHead('Процессор cpu.sv', 'ядро, память, CLINT, PLIC, отладчик · системное', 'var(--c-sys)') + `<div class="form-grid pane">
       <label>Тип ядра</label><select name="coreType">${opts([['pipeline', 'конвейерное (5 стадий)'], ['singlecycle', 'однотактное']], c.coreType)}</select>
@@ -1955,6 +1996,7 @@ function showLibraryList() {
 function defaultCfgPins(m, inst) {
   const cp = TYPES[inst.type].cfgPins || {};
   const busy = new Set(signals(m).filter(x => x.pin != null).map(x => x.pin));
+  boardPins(m).forEach((_, pin) => busy.add(pin));
   for (const [k, f] of Object.entries(cp)) {
     const n = pinWithCfg(f);
     if (inst[k] == null && n != null && !busy.has(n) && !(m.core.debug && JTAG_PINS[n])) {
@@ -2105,10 +2147,8 @@ window.gwsoc = {
   },
   getJson() {
     // Сюда попадают и кнопка «Сохранить», и команда File → Save самого Eclipse.
-    if (model.scope || isVienna(model)) {
-      const error = addressMap(model).issues[0]?.text || (isVienna(model) && scopeError(model));
-      if (error) { setStatus('Сохранение невозможно: ' + error, 'err'); return null; }
-    }
+    const error = (model.scope && addressMap(model).issues[0]?.text) || scopeError(model) || memoryError(model);
+    if (error) { setStatus('Сохранение невозможно: ' + error, 'err'); return null; }
     model.pins = pinsSorted(model.pins);
     model.version = 2;
     if (model.build.placeOption === '') delete model.build.placeOption;
